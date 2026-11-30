@@ -7,6 +7,7 @@ import { CompanyFilter } from "@/components/company-filter";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { ScreenBrand } from "@/components/screen-brand";
+import { periodRangeLabel } from "@/lib/dp-model";
 type Employee = { id: string; full_name: string; company_id?: string | null; status?: string | null };
 type Period = { id: string; reference_year: number; reference_month: number; start_date: string; end_date: string };
 type Totals = { he60: number; he60_20: number; he100: number; he20: number; interjornada: number; debitos: number; faltas: number; atestados: number };
@@ -368,7 +369,7 @@ export function Comparativos() {
   const periodOptions = periods.map(period => ({
     id: period.id,
     label: `${String(period.reference_month).padStart(2, "0")}/${period.reference_year}`,
-    detail: `${period.start_date.split("-").reverse().join("/")} a ${period.end_date.split("-").reverse().join("/")}`,
+    detail: periodRangeLabel(period),
   }));
 
   useEffect(() => {
