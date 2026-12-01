@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Plus, Search, UserRound, BriefcaseBusiness, WalletCards, Pencil, Trash2, X } from "lucide-react";
+import { ArrowLeft, Plus, UserRound, BriefcaseBusiness, WalletCards, Pencil, Trash2, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -285,10 +285,10 @@ export function Employees() {
           <Card className="mt-5 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
               <div><h2 className="font-semibold">Prestadores PJ</h2><p className="text-xs text-muted-foreground">Cadastro exclusivamente organizacional, fora dos indicadores CLT.</p></div>
-              <div className="flex flex-wrap gap-4">
-                <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar prestador..." className="rounded-sm border bg-background px-3 py-2 text-sm"/>
-                <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value as "todos"|"ativo"|"inativo")} className="rounded-sm border bg-background px-3 py-2 text-sm"><option value="ativo">Ativos</option><option value="inativo">Inativos</option><option value="todos">Todos</option></select>
-                <select value={companyFilter} onChange={e=>setCompanyFilter(e.target.value)} className="rounded-sm border bg-background px-3 py-2 text-sm"><option value="">Todas as empresas</option>{companies.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+              <div className="grid w-full min-w-0 gap-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1fr)] lg:max-w-2xl">
+                <input type="search" aria-label="Buscar por nome" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar prestador..." className="dp-filter-control dp-filter-search"/>
+                <select aria-label="Situação" value={statusFilter} onChange={e=>setStatusFilter(e.target.value as "todos"|"ativo"|"inativo")} className="dp-filter-control dp-filter-select"><option value="ativo">Ativos</option><option value="inativo">Inativos</option><option value="todos">Todos</option></select>
+                <select aria-label="Empresa" value={companyFilter} onChange={e=>setCompanyFilter(e.target.value)} className="dp-filter-control dp-filter-select"><option value="">Todas as empresas</option>{companies.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
               </div>
             </div>
             <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-muted/60 text-xs text-muted-foreground"><tr>{["Nome completo","Empresa","Atividade","Início","Nascimento","Status","Ações"].map(t=><th data-role-sensitive={t === "Ações" ? "" : undefined} key={t} className="px-4 py-3">{t}</th>)}</tr></thead>
@@ -312,7 +312,7 @@ export function Employees() {
         <Card className="mt-6 overflow-hidden">
           <div className="flex flex-col gap-3 border-b p-4 md:flex-row md:items-center md:justify-between">
             <div><h2 className="font-display font-bold">Lista de funcionários</h2><p className="text-xs text-muted-foreground">Funcionários cadastrados</p></div>
-            <div className="flex w-full min-w-0 flex-col gap-4 sm:flex-row sm:flex-wrap lg:w-auto"><div className="flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-2 sm:w-72"><Search className="h-4 w-4 text-muted-foreground" /><input value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-transparent text-sm outline-none" placeholder="Buscar funcionário..." /></div><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as "todos" | "ativo" | "inativo")} className="rounded-lg border bg-background px-3 py-2 text-sm outline-none"><option value="ativo">Ativos</option><option value="inativo">Inativos</option><option value="todos">Todos</option></select><select value={companyFilter} onChange={(e) => setCompanyFilter(e.target.value)} className="rounded-lg border bg-background px-3 py-2 text-sm outline-none"><option value="">Todas as empresas</option>{companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+            <div className="grid w-full min-w-0 gap-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1fr)] lg:max-w-2xl"><input type="search" aria-label="Buscar por nome" value={search} onChange={(e) => setSearch(e.target.value)} className="dp-filter-control dp-filter-search" placeholder="Buscar funcionário..." /><select aria-label="Situação" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as "todos" | "ativo" | "inativo")} className="dp-filter-control dp-filter-select"><option value="ativo">Ativos</option><option value="inativo">Inativos</option><option value="todos">Todos</option></select><select aria-label="Empresa" value={companyFilter} onChange={(e) => setCompanyFilter(e.target.value)} className="dp-filter-control dp-filter-select"><option value="">Todas as empresas</option>{companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
           </div>
           <div className="max-h-[calc(100vh-250px)] overflow-auto">
             <table className="w-full text-left text-sm">

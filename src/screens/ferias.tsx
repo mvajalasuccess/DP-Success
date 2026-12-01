@@ -324,7 +324,7 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
     </button>
   </div>
   <div id="vacation-radar-content" hidden={radarCollapsed}>
-    <div className="grid grid-cols-1 gap-x-6 gap-y-4 border-b p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-3"><select aria-label="Filtrar por empresa" value={companyFilter} onChange={e=>{setCompanyFilter(e.target.value);setEmployeeFilter("");setHistoryEmployeeId("");}} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 text-sm"><option value="">Todas as empresas</option>{companies.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><select aria-label="Filtrar por funcionário" value={employeeFilter} onChange={e=>setEmployeeFilter(e.target.value)} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 text-sm"><option value="">{pj?"Todos os prestadores":"Todos os funcionários"}</option>{activeEmployees.filter(e=>!companyFilter||e.company_id===companyFilter).map(e=><option key={e.id} value={e.id}>{e.full_name}</option>)}</select><select aria-label="Filtrar Radar de Férias por situação" value={radarStatusFilter} onChange={e=>setRadarStatusFilter(e.target.value as "all"|"available"|"acquisition"|"overdue"|"scheduled")} className="h-10 w-full rounded-sm border bg-background px-3 text-sm sm:w-auto"><option value="all">Todas as situações</option><option value="available">Direito adquirido</option><option value="acquisition">Em aquisição</option><option value="overdue">Prazo concessivo vencido</option><option value="scheduled">{pj?"Recessos programados":"Férias programadas"}</option></select></div>
+    <div className="grid grid-cols-1 gap-x-6 gap-y-4 border-b p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-3"><select aria-label="Filtrar por empresa" value={companyFilter} onChange={e=>{setCompanyFilter(e.target.value);setEmployeeFilter("");setHistoryEmployeeId("");}} className="dp-filter-control dp-filter-select"><option value="">Todas as empresas</option>{companies.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><select aria-label="Filtrar por funcionário" value={employeeFilter} onChange={e=>setEmployeeFilter(e.target.value)} className="dp-filter-control dp-filter-select"><option value="">{pj?"Todos os prestadores":"Todos os funcionários"}</option>{activeEmployees.filter(e=>!companyFilter||e.company_id===companyFilter).map(e=><option key={e.id} value={e.id}>{e.full_name}</option>)}</select><select aria-label="Filtrar Radar de Férias por situação" value={radarStatusFilter} onChange={e=>setRadarStatusFilter(e.target.value as "all"|"available"|"acquisition"|"overdue"|"scheduled")} className="dp-filter-control dp-filter-select"><option value="all">Todas as situações</option><option value="available">Direito adquirido</option><option value="acquisition">Em aquisição</option><option value="overdue">Prazo concessivo vencido</option><option value="scheduled">{pj?"Recessos programados":"Férias programadas"}</option></select></div>
 <div id="vacation-radar-results">
   <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5">
     <p aria-live="polite" className="text-sm text-muted-foreground">{radarPeople.size} {pj ? "prestador(es)" : "funcionário(s)"}</p>
@@ -381,7 +381,7 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
         <div className="flex flex-wrap items-end gap-x-6 gap-y-4 border-b p-4 sm:p-5">
             <label className="grid w-full min-w-0 gap-2 text-sm font-medium sm:w-auto sm:min-w-36 sm:max-w-72">
               Situação
-              <select value={historyStatus} onChange={event => { setHistoryStatus(event.target.value as typeof historyStatus); setHistoryEmployeeId(""); }} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 text-sm">
+              <select value={historyStatus} onChange={event => { setHistoryStatus(event.target.value as typeof historyStatus); setHistoryEmployeeId(""); }} className="dp-filter-control dp-filter-select">
                 <option value="all">Todos</option>
                 <option value="active">Ativos</option>
                 <option value="inactive">Inativos</option>
@@ -389,14 +389,14 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
             </label>
             <label className="grid w-full min-w-0 gap-2 text-sm font-medium sm:w-auto sm:min-w-36 sm:max-w-72">
               {pj ? "Ano do recesso" : "Ano de gozo"}
-              <select value={selectedHistoryYear} onChange={event => setHistoryYear(event.target.value)} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 text-sm">
+              <select value={selectedHistoryYear} onChange={event => setHistoryYear(event.target.value)} className="dp-filter-control dp-filter-select">
                 <option value="">Todos</option>
                 {yearOptions.map(year => <option key={year} value={year}>{year}</option>)}
               </select>
             </label>
             <label className="grid w-full min-w-0 gap-2 text-sm font-medium sm:w-auto sm:min-w-36 sm:max-w-72">
               {pj ? "Prestador" : "Funcionário"}
-              <select value={historyEmployeeOptions.some(e => e.id === historyEmployeeId) ? historyEmployeeId : ""} onChange={event => setHistoryEmployeeId(event.target.value)} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 text-sm">
+              <select value={historyEmployeeOptions.some(e => e.id === historyEmployeeId) ? historyEmployeeId : ""} onChange={event => setHistoryEmployeeId(event.target.value)} className="dp-filter-control dp-filter-select">
                 <option value="">{pj ? "Todos os prestadores" : "Todos os funcionários"}</option>
                 {historyEmployeeOptions.map(e => <option key={e.id} value={e.id}>{e.full_name}</option>)}
               </select>

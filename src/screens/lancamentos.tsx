@@ -221,16 +221,16 @@ export function Launches() {
       actions={<button data-role-sensitive className={btnPrimary} disabled={!periods.length} onClick={openNew}><Plus className="h-4 w-4" /> Novo lançamento</button>}>
       <Card className="mt-6 grid gap-x-6 gap-y-4 p-5 md:grid-cols-3">
         <label className="grid gap-1.5 text-sm font-medium">Empresa
-          <CompanyFilter value={companyFilter} onChange={value => { setCompanyFilter(value); setEmployeeFilter(""); }} className={inputCls} />
+          <CompanyFilter value={companyFilter} onChange={value => { setCompanyFilter(value); setEmployeeFilter(""); }} />
         </label>
         <label className="grid gap-1.5 text-sm font-medium">Competência
-          <select className={inputCls} value={periodId} onChange={e => setPeriodId(e.target.value)}>
+          <select className="dp-filter-control dp-filter-select" value={periodId} onChange={e => setPeriodId(e.target.value)}>
             {!periods.length && <option value="">Nenhuma competência cadastrada</option>}
             {periods.map(p => <option key={p.id} value={p.id}>{periodRangeLabel(p)} · {p.status === "fechado" ? "Fechado" : "Aberto"}</option>)}
           </select>
         </label>
         <label className="grid gap-1.5 text-sm font-medium">Funcionário
-          <select className={inputCls} value={employeeFilter} onChange={e => setEmployeeFilter(e.target.value)}>
+          <select className="dp-filter-control dp-filter-select" value={employeeFilter} onChange={e => setEmployeeFilter(e.target.value)}>
             <option value="">Todos</option>
             {employeesInPeriod.map(e => <option key={e.id} value={e.id}>{e.full_name}</option>)}
           </select>

@@ -1,7 +1,7 @@
-import { ArrowLeft, Search, BarChart3, Users, CalendarRange, Clock3, FileSpreadsheet, TrendingUp, Check, ListChecks, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, BarChart3, Users, CalendarRange, Clock3, FileSpreadsheet, TrendingUp, Check, ListChecks, SlidersHorizontal } from "lucide-react";
 import { ChartEmployeesDialog, useChartEmployees } from "@/components/chart-employees-dialog";
 import { Card } from "@/components/ui/card";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -78,14 +78,13 @@ function ComparisonPicker({
       </div>
 
       <div className="relative mt-4">
-        <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <input
           type="search"
           aria-label={searchLabel}
           value={search}
           onChange={event => setSearch(event.target.value)}
           placeholder={placeholder}
-          className="h-10 w-full rounded-lg border bg-background pl-9 pr-3 text-sm"
+          className="dp-filter-control dp-filter-search"
         />
       </div>
 
@@ -155,7 +154,6 @@ export function Comparativos() {
   const [selectedEmployees, setSelectedEmployees] = useState<string[]>([]);
   const [companyFilter, setCompanyFilter] = useState("");
   const [employeeStatusFilter, setEmployeeStatusFilter] = useState<EmployeeStatus>("ativo");
-  const statusGroupName = useId();
   const [selectedPeriods, setSelectedPeriods] = useState<string[]>([]);
   const [totals, setTotals] = useState<Record<string, Totals>>({});
   const [loading, setLoading] = useState(true);
@@ -462,33 +460,23 @@ export function Comparativos() {
             <SlidersHorizontal aria-hidden="true" className="h-5 w-5 shrink-0 text-primary-strong" />
             <h2 className="font-semibold tracking-tight">Filtros da análise</h2>
           </div>
-          <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-[minmax(0,15rem)_auto] sm:items-end">
-            <div className="min-w-0">
-              <span className="mb-1 block text-xs font-medium text-muted-foreground">Empresa</span>
+          <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-[minmax(0,15rem)_minmax(0,9rem)] sm:items-end">
+            <label className="dp-filter-label">
+              Empresa
               <CompanyFilter
                 value={companyFilter}
                 onChange={setCompanyFilter}
-                className="block h-10 w-full min-w-0 rounded-lg border bg-background px-3 text-sm"
               />
-            </div>
-            <fieldset className="min-w-0">
-              <legend className="mb-1 text-xs font-medium text-muted-foreground">Status</legend>
-              <div className="grid grid-cols-3 gap-0.5 rounded-xl border border-border/70 bg-background p-0.5">
+            </label>
+            <label className="dp-filter-label">
+              Situação
+              <select className="dp-filter-control dp-filter-select" value={employeeStatusFilter}
+                onChange={event => setEmployeeStatusFilter(event.target.value as EmployeeStatus)}>
                 {EMPLOYEE_STATUSES.map(status => (
-                  <label key={status.value} className="relative grid min-h-9 place-items-center rounded-lg px-2.5 text-xs font-semibold text-muted-foreground hover:bg-muted has-[:checked]:bg-primary/15 has-[:checked]:text-primary-strong has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary">
-                    <input
-                      type="radio"
-                      name={statusGroupName}
-                      value={status.value}
-                      checked={employeeStatusFilter === status.value}
-                      onChange={() => setEmployeeStatusFilter(status.value)}
-                      className="sr-only"
-                    />
-                    {status.label}
-                  </label>
+                  <option key={status.value} value={status.value}>{status.label}</option>
                 ))}
-              </div>
-            </fieldset>
+              </select>
+            </label>
           </div>
         </div>
         <div className="grid gap-3 bg-muted/15 p-3 md:grid-cols-2 sm:p-4">

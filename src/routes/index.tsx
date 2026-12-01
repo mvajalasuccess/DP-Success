@@ -974,7 +974,7 @@ function DashboardHome() {
           <Card className="mt-6 grid min-w-0 gap-4 p-3 sm:grid-cols-2 sm:p-4">
             <label className="grid min-w-0 gap-1.5 text-sm font-medium">
               Empresa
-              <CompanyFilter value={companyFilter} onChange={setCompanyFilter} className="block w-full min-w-0 rounded-lg border bg-background px-3 py-2 text-sm" />
+              <CompanyFilter value={companyFilter} onChange={setCompanyFilter} />
             </label>
             <label className="grid min-w-0 gap-1.5 text-sm font-medium">
               Competência
@@ -986,7 +986,7 @@ function DashboardHome() {
                   setEditingNoteId(null);
                   setEditingNoteText("");
                   setSelectedPeriodId(event.target.value);
-                }} className="w-full min-w-0 rounded-lg border bg-background px-3 py-2 text-sm">
+                }} className="dp-filter-control dp-filter-select">
                 <option value="">Competência atual</option>
                 {periods.map(period => <option key={period.id} value={period.id}>{periodRangeLabel(period)}</option>)}
               </select>

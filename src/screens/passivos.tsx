@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownWideNarrow, CalendarRange, ChevronRight, Coins, Landmark, Palmtree, Search, UsersRound, Wallet } from "lucide-react";
+import { ArrowDownWideNarrow, CalendarRange, ChevronRight, Coins, Landmark, Palmtree, UsersRound, Wallet } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ScreenShell, inputCls } from "@/components/screen-shell";
+import { ScreenShell } from "@/components/screen-shell";
 import { supabase } from "@/integrations/supabase/client";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { calculateLiability, type LiabilityEmployee } from "@/lib/liability-estimates";
@@ -114,7 +114,7 @@ export function Passivos() {
       <div className="space-y-4">
         <Card className="grid gap-4 rounded-2xl p-4 sm:grid-cols-2 lg:grid-cols-4 sm:p-5">
           <label className={field}>Data-base
-            <input type="date" className={inputCls} value={reference} min="1900-01-01" max="2099-12-31"
+            <input type="date" className="dp-filter-control" value={reference} min="1900-01-01" max="2099-12-31"
               onChange={event => {
                 const value = event.target.value;
                 if (!value) setReference(today);
@@ -122,24 +122,21 @@ export function Passivos() {
               }} />
           </label>
           <label className={field}>Empresa
-            <select className={inputCls} value={company} onChange={event => setCompany(event.target.value)}>
+            <select className="dp-filter-control dp-filter-select" value={company} onChange={event => setCompany(event.target.value)}>
               <option value="">Todas as empresas</option>
               {companies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
           <label className={field}>Situação na data-base
-            <select className={inputCls} value={status} onChange={event => setStatus(event.target.value)}>
+            <select className="dp-filter-control dp-filter-select" value={status} onChange={event => setStatus(event.target.value)}>
               <option value="ativo">Ativos</option>
               <option value="inativo">Inativos</option>
               <option value="todos">Todos</option>
             </select>
           </label>
           <label className={field}>Funcionário
-            <span className="relative">
-              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <input className={inputCls + " pl-9"} type="search" value={search}
-                onChange={event => setSearch(event.target.value)} placeholder="Buscar pelo nome" />
-            </span>
+            <input className="dp-filter-control dp-filter-search" type="search" value={search}
+              onChange={event => setSearch(event.target.value)} placeholder="Buscar pelo nome" />
           </label>
         </Card>
 
@@ -171,7 +168,7 @@ export function Passivos() {
                 <label className="flex items-center gap-2 text-sm">
                   <ArrowDownWideNarrow aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
                   <span className="sr-only">Ordenar por</span>
-                  <select className={inputCls} value={sort} onChange={event => setSort(event.target.value as SortKey)}>
+                  <select className="dp-filter-control dp-filter-select dp-filter-compact" value={sort} onChange={event => setSort(event.target.value as SortKey)}>
                     <option value="total">Maior provisão</option>
                     <option value="name">Nome de A a Z</option>
                     {metrics.map(metric => <option key={metric.key} value={metric.key}>{metric.label}</option>)}

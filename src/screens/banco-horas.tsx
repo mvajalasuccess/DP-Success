@@ -278,10 +278,10 @@ export function BankHours() {
       <Card className="mt-6 p-4">
         <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
           <label className="grid w-full min-w-0 gap-1.5 text-sm font-medium sm:w-[220px]">Empresa
-            <CompanyFilter value={companyFilter} onChange={value => { setCompanyFilter(value); const first = employees.find(x => (!value || x.company_id === value) && (statusFilter === "todos" || (statusFilter === "ativo" ? x.status?.trim().toLowerCase() === "ativo" : x.status?.trim().toLowerCase() === "inativo"))); setEmployeeId(first?.id ?? ""); }} className={inputCls} />
+            <CompanyFilter value={companyFilter} onChange={value => { setCompanyFilter(value); const first = employees.find(x => (!value || x.company_id === value) && (statusFilter === "todos" || (statusFilter === "ativo" ? x.status?.trim().toLowerCase() === "ativo" : x.status?.trim().toLowerCase() === "inativo"))); setEmployeeId(first?.id ?? ""); }} />
           </label>
           <label className="grid w-full min-w-0 gap-1.5 text-sm font-medium sm:w-[150px]">Status
-            <select className={inputCls} value={statusFilter} onChange={e => {
+            <select className="dp-filter-control dp-filter-select" value={statusFilter} onChange={e => {
               const next = e.target.value as "ativo" | "inativo" | "todos";
               setStatusFilter(next);
               const first = employees.find(x => (!companyFilter || x.company_id === companyFilter) && (next === "todos" || (next === "ativo" ? x.status?.trim().toLowerCase() === "ativo" : x.status?.trim().toLowerCase() === "inativo")));
@@ -298,7 +298,7 @@ export function BankHours() {
               <button type="button" onClick={goToPreviousEmployee} disabled={visibleEmployees.length < 2} title="Funcionário anterior" aria-label="Funcionário anterior" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-background text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40">
                 <ChevronLeft className="h-5 w-5" />
               </button>
-              <select className={inputCls + " min-w-0 flex-1"} value={employeeId} onChange={e => setEmployeeId(e.target.value)}>
+              <select className="dp-filter-control dp-filter-select flex-1" value={employeeId} onChange={e => setEmployeeId(e.target.value)}>
                 {!visibleEmployees.length && <option value="">Nenhum funcionário neste filtro</option>}
                 {visibleEmployees.map(e => <option key={e.id} value={e.id}>{e.full_name}</option>)}
               </select>

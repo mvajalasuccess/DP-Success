@@ -217,7 +217,7 @@ export function PontoAvulso({ canEdit = false }: { canEdit?: boolean }) {
       </button>}>
       <Card className="mb-4 grid items-end gap-3 rounded-2xl p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:p-5">
         <label className={fieldClass}>Buscar por pessoa
-          <input type="search" className={inputCls} value={query} placeholder="Nome da pessoa"
+          <input type="search" className="dp-filter-control dp-filter-search" value={query} placeholder="Nome da pessoa"
             onChange={event => setQuery(event.target.value)}
             onKeyDown={event => {
               const match = results[0];
@@ -225,7 +225,7 @@ export function PontoAvulso({ canEdit = false }: { canEdit?: boolean }) {
             }} />
         </label>
         <label className={fieldClass}>Cartão
-          <select className={inputCls} value={selectedId} disabled={dirty || listLoading || !list.length}
+          <select className="dp-filter-control dp-filter-select" value={selectedId} disabled={dirty || listLoading || !list.length}
             onChange={event => selectCard(event.target.value)}>
             <option value="">{listLoading ? "Carregando cartões…" : "Selecione um cartão"}</option>
             {dropdownOptions.map(item => <option key={item.id} value={item.id}>

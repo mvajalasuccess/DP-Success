@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, CalendarDays, CheckCircle2, Circle, ClipboardList, Clock3, ChevronDown, Filter, List, Plus, Trash2, X } from "lucide-react";
+import { ArrowLeft, CalendarDays, CheckCircle2, Circle, ClipboardList, Clock3, ChevronDown, List, Plus, Trash2, X } from "lucide-react";
 import { ScreenBrand } from "@/components/screen-brand";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -140,10 +140,10 @@ export function Tarefas(){
         ))}
       </div>
       <Card className="p-4"><div className="flex flex-wrap items-center gap-4">
-        <div className="relative min-w-0 basis-full sm:basis-48 sm:flex-1"><input value={search} onChange={e=>setSearch(e.target.value)} aria-label="Buscar tarefas" placeholder="Buscar tarefas..." className="w-full rounded-lg border bg-background px-3 py-2 pl-9 text-sm"/><Filter className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground"/></div>
-        <select aria-label="Situação da tarefa" value={status} onChange={e=>setStatus(e.target.value)} className="rounded-lg border px-3 py-2 text-sm"><option value="all">Todas as situações</option><option value="focus">Foco de hoje</option><option value="overdue">Atrasadas</option><option value="todo">A fazer</option><option value="in_progress">Em andamento</option><option value="done">Concluídas</option></select>
-        <select aria-label="Filtrar por prioridade" value={priority} onChange={e=>setPriority(e.target.value)} className="rounded-lg border px-3 py-2 text-sm"><option value="all">Todas as prioridades</option>{priorities.map(p=><option key={p[0]} value={p[0]}>{p[1]}</option>)}</select>
-        <select aria-label="Filtrar por categoria" value={category} onChange={e=>setCategory(e.target.value)} className="rounded-lg border px-3 py-2 text-sm"><option value="all">Todas as categorias</option>{categories.map(c=><option key={c}>{c}</option>)}</select>
+        <div className="relative min-w-0 basis-full sm:basis-48 sm:flex-1"><input type="search" value={search} onChange={e=>setSearch(e.target.value)} aria-label="Buscar tarefas" placeholder="Buscar tarefas..." className="dp-filter-control dp-filter-search"/></div>
+        <select aria-label="Situação da tarefa" value={status} onChange={e=>setStatus(e.target.value)} className="dp-filter-control dp-filter-select dp-filter-compact"><option value="all">Todas as situações</option><option value="focus">Foco de hoje</option><option value="overdue">Atrasadas</option><option value="todo">A fazer</option><option value="in_progress">Em andamento</option><option value="done">Concluídas</option></select>
+        <select aria-label="Filtrar por prioridade" value={priority} onChange={e=>setPriority(e.target.value)} className="dp-filter-control dp-filter-select dp-filter-compact"><option value="all">Todas as prioridades</option>{priorities.map(p=><option key={p[0]} value={p[0]}>{p[1]}</option>)}</select>
+        <select aria-label="Filtrar por categoria" value={category} onChange={e=>setCategory(e.target.value)} className="dp-filter-control dp-filter-select dp-filter-compact"><option value="all">Todas as categorias</option>{categories.map(c=><option key={c}>{c}</option>)}</select>
         <div className="ml-auto flex rounded-lg border p-1"><button type="button" aria-label="Lista" title="Lista" aria-pressed={view === "list"} onClick={()=>setView("list")} className={view==="list"?"rounded-md bg-muted p-2":"rounded-md p-2"}><List className="h-4 w-4"/></button><button type="button" aria-label="Quadro" title="Quadro" aria-pressed={view === "kanban"} onClick={()=>setView("kanban")} className={view==="kanban"?"rounded-md bg-muted p-2":"rounded-md p-2"}><ClipboardList className="h-4 w-4"/></button><button type="button" aria-label="Agenda" title="Agenda" aria-pressed={view === "calendar"} onClick={()=>setView("calendar")} className={view==="calendar"?"rounded-md bg-muted p-2":"rounded-md p-2"}><CalendarDays className="h-4 w-4"/></button></div>
       </div></Card>
 

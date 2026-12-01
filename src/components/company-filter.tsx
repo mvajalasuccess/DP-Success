@@ -13,7 +13,7 @@ export function CompanyFilter({ value, onChange, className = "" }: { value: stri
     })();
     return () => { active = false; };
   }, []);
-  return <select aria-label="Filtrar por empresa" value={value} onChange={e => onChange(e.target.value)} className={className || "rounded-lg border bg-background px-3 py-2 text-sm"}>
+  return <select aria-label="Filtrar por empresa" value={value} onChange={e => onChange(e.target.value)} className={`dp-filter-control dp-filter-select ${className}`.trim()}>
     <option value="">Todas as empresas</option>
     {companies.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}
   </select>;

@@ -1369,7 +1369,7 @@ export function Relatorios() {
 
         <div className="mt-5 grid gap-x-6 gap-y-4 md:grid-cols-2">
           <label className="grid gap-1.5 text-sm font-medium">Empresa
-            <CompanyFilter value={companyFilter} onChange={setCompanyFilter} className="w-full rounded-lg border bg-background px-3 py-2.5 text-sm" />
+            <CompanyFilter value={companyFilter} onChange={setCompanyFilter} />
           </label>
           <label htmlFor="report-period" className="grid gap-1.5 text-sm font-medium">Competência dos relatórios
           <select
@@ -1377,7 +1377,7 @@ export function Relatorios() {
             value={selectedPeriodId || periods[0]?.id || ""}
             onChange={event => setSelectedPeriodId(event.target.value)}
             disabled={loading || !periods.length || !!busy}
-            className="w-full rounded-lg border bg-background px-3 py-2.5 text-sm"
+            className="dp-filter-control dp-filter-select"
           >
             <option value="todos">Todas as competências</option>
             {periods.map(period => (
