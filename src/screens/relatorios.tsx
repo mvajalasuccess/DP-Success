@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
 import { countWorkingWeekdays } from "@/lib/feriados";
+import { dailyMinutesForPeriod, overtimeDivisorForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
 import { balancesByEmployees, minutesToHours } from "@/lib/dp-model";
 import { compareAttendanceDates, expandAttendance } from "@/lib/historical-attendance-details";
 
@@ -15,6 +16,7 @@ type Period = {
   start_date: string;
   end_date: string;
   status: string;
+  weekly_minutes?: number | null;
   closed_at?: string | null;
 };
 
@@ -289,8 +291,7 @@ async function loadClosingRows(db: any, period: Period, companyId = "") {
     const id = employee.id;
     const effectiveStart = employee.hire_date && employee.hire_date > period.start_date ? employee.hire_date : period.start_date;
     const effectiveEnd = employee.termination_date && employee.termination_date < period.end_date ? employee.termination_date : period.end_date;
-    const weeklyMinutes = Number(employee.work_schedules?.weekly_minutes || 0);
-    const dailyMinutes = weeklyMinutes > 0 ? weeklyMinutes / 5 : 528;
+    const dailyMinutes = dailyMinutesForPeriod(period, employee.work_schedules?.weekly_minutes);
     const expected = effectiveStart > effectiveEnd ? 0 : Math.round(countWorkingWeekdays(effectiveStart, effectiveEnd, additionalHolidayDates as Set<string>) * dailyMinutes);
     let absenceQuantity = 0;
     let certificateMinutes = 0;
@@ -843,12 +844,12 @@ export function Relatorios() {
     void (async () => {
       const { data, error } = await (supabase as any)
         .from("time_periods")
-        .select("id,reference_year,reference_month,start_date,end_date,status,closed_at")
+        .select("*")
         .order("end_date", { ascending: false });
       if (error) setError(error.message);
       const available = (data ?? []) as Period[];
       setPeriods(available);
-      setSelectedPeriodId(available[0]?.id ?? "");
+      setSelectedPeriodId(available.find(period => period.start_date <= todayInSaoPaulo())?.id ?? available[0]?.id ?? "");
       setLoading(false);
     })();
   }, []);
@@ -981,8 +982,7 @@ export function Relatorios() {
             : Math.min(nightMinutes, Math.max(0, targetPayable - payable100));
           const payable60 = Math.max(0, targetPayable - payable60Night - payable100 - payableNight);
 
-          const weeklyMinutes = Number(employee.work_schedules?.weekly_minutes || 0);
-          const divisor = weeklyMinutes ? (weeklyMinutes / 60) * 5 : 220;
+          const divisor = overtimeDivisorForPeriod(competence, employee.work_schedules?.weekly_minutes);
           // Arredonda a hora normal a quatro casas antes de aplicar os adicionais.
           const normalHourlyRate = Number((Number(employee.salary || 0) / divisor).toFixed(4));
           const he60Value = (payable60 / 60) * normalHourlyRate * 1.6;

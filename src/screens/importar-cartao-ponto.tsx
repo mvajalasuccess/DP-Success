@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
 import { fetchPeriods, minutesToHours, periodRangeLabel, type Period } from "@/lib/dp-model";
+import { spansScheduleTransition } from "@/lib/period-schedule";
 import { parsePointCardPdf, type PointImportDocument, type PointImportEmployee } from "@/lib/pdf-ponto-parser";
 
 type Employee = { id: string; full_name: string; status?: string; hire_date?: string | null; termination_date?: string | null; company_id?: string | null };
@@ -76,9 +77,11 @@ export function ImportarCartaoPonto() {
     return document.employees.map(item => ({
       ...item,
       employeeId: findEmployee(item.employeeName, employees)?.id ?? null,
-      period: periods.find(p => p.start_date === item.periodStart && p.end_date === item.periodEnd)
+      period: spansScheduleTransition(item.periodStart, item.periodEnd) ? null : (
+        periods.find(p => p.start_date === item.periodStart && p.end_date === item.periodEnd)
         ?? periods.find(p => item.periodEnd >= p.start_date && item.periodEnd <= p.end_date)
-        ?? null,
+        ?? null
+      ),
     })).filter(row => !companyFilter || employees.some(employee => employee.id === row.employeeId && employee.company_id === companyFilter));
   }, [document, employees, periods, companyFilter]);
 
@@ -95,7 +98,7 @@ export function ImportarCartaoPonto() {
   async function importRows() {
     if (!document || savingRef.current) return;
     if (unmatched.length) {
-      setError("Corrija os funcionários/competência sem correspondência antes de importar.");
+      setError("Confira os funcionários e as competências. Para um cartão que atravessa 16/12/2026, importe um PDF por competência.");
       return;
     }
 

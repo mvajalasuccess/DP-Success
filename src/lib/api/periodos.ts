@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { PeriodStatus, TimePeriod } from "./db";
+import { defaultWeeklyMinutes, standardPeriodRange } from "@/lib/period-schedule";
 
 function unwrap<T>(result: { data: T | null; error: { message: string } | null }): T {
   if (result.error) throw new Error(result.error.message);
@@ -43,25 +44,18 @@ export async function ensurePeriod(year: number, month: number): Promise<TimePer
     .select("*")
     .eq("reference_year", year)
     .eq("reference_month", month)
+    .order("end_date", { ascending: false })
+    .limit(1)
     .maybeSingle();
 
   if (existing.error) throw new Error(existing.error.message);
   if (existing.data) return existing.data;
 
-  const end = new Date(year, month - 1, 20);
-  const start = new Date(year, month - 2, 21);
-  const toDate = (d: Date) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
-  };
-  const startDate = toDate(start);
-  const endDate = toDate(end);
+  const { start: startDate, end: endDate } = standardPeriodRange(year, month);
   return unwrap(
     await supabase
       .from("time_periods")
-      .insert({ reference_year: year, reference_month: month, start_date: startDate, end_date: endDate, status: "aberto" })
+      .insert({ reference_year: year, reference_month: month, start_date: startDate, end_date: endDate, weekly_minutes: defaultWeeklyMinutes(startDate), status: "aberto" })
       .select()
       .single(),
   );

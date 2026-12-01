@@ -47,7 +47,8 @@ const TEMPLATE_DB = "dp-success-planilha-sync";
 const TEMPLATE_STORE = "template";
 
 async function saveTemplateLocally(buffer: ArrayBuffer, name: string) {
-  if (typeof indexedDB === "undefined") return;
+  if (typeof indexedDB === "undefined
+import { spansScheduleTransition } from "@/lib/period-schedule";") return;
   await new Promise<void>((resolve, reject) => {
     const request = indexedDB.open(TEMPLATE_DB, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(TEMPLATE_STORE);
@@ -62,7 +63,8 @@ async function saveTemplateLocally(buffer: ArrayBuffer, name: string) {
 }
 
 async function loadTemplateLocally(): Promise<{ buffer: ArrayBuffer; name: string } | null> {
-  if (typeof indexedDB === "undefined") return null;
+  if (typeof indexedDB === "undefined
+import { spansScheduleTransition } from "@/lib/period-schedule";") return null;
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(TEMPLATE_DB, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(TEMPLATE_STORE);
@@ -235,6 +237,9 @@ async function readWorkbookRows(
       if (!resolved.employee) {
         status = "nao_encontrado";
         message = resolved.ambiguous ? "Nome abreviado corresponde a mais de um funcionário" : "Funcionário não encontrado";
+      } else if (spansScheduleTransition(range.startDate, range.endDate)) {
+        status = "intervalo_fora_competencia";
+        message = "Separe os totais da planilha em duas competências, com corte em 16/12/2026.";
       } else if (!period) {
         status = "competencia_nao_encontrada";
         message = "Crie esta competência no Fechamento antes de importar";
@@ -294,7 +299,8 @@ export function SincronizarPlanilha() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [aliases, setAliases] = useState<Record<string, string>>(() => {
-    if (typeof window === "undefined") return {};
+    if (typeof window === "undefined
+import { spansScheduleTransition } from "@/lib/period-schedule";") return {};
     try { return JSON.parse(window.localStorage.getItem("dp-success:xlsx-aliases") || "{}"); } catch { return {}; }
   });
 
@@ -483,7 +489,8 @@ export function SincronizarPlanilha() {
   async function discardSpreadsheet() {
     if (!window.confirm("Desconsiderar a planilha atual? Isso apenas remove a planilha carregada desta tela e do navegador. Nenhum dado já importado para o DP Success será excluído.")) return;
     try {
-      if (typeof indexedDB !== "undefined") {
+      if (typeof indexedDB !== "undefined
+import { spansScheduleTransition } from "@/lib/period-schedule";") {
         await new Promise<void>((resolve, reject) => {
           const request = indexedDB.open(TEMPLATE_DB, 1);
           request.onerror = () => reject(request.error);
@@ -688,7 +695,8 @@ export function SincronizarPlanilha() {
     }
   }
 
-  const actionAllowed = typeof document === "undefined" || !document.body.classList.contains("role-consulta");
+  const actionAllowed = typeof document === "undefined
+import { spansScheduleTransition } from "@/lib/period-schedule";" || !document.body.classList.contains("role-consulta");
 
   return (
     <ScreenShell
@@ -701,7 +709,8 @@ export function SincronizarPlanilha() {
         <button data-role-sensitive className={btnOutline} onClick={() => inputRef.current?.click()} disabled={loading}><Upload className="h-4 w-4" /> Importar planilha</button>
         <button data-role-sensitive className={btnPrimary} onClick={() => void buildSyncPreview()} disabled={!workbookRef.current || loading || previewLoading}><RefreshCw className="h-4 w-4" /> {previewLoading ? "Verificando..." : "Ver competências pendentes"}</button>
         <button data-role-sensitive className={btnOutline} onClick={() => void discardSpreadsheet()} disabled={loading || !rows.length}><AlertTriangle className="h-4 w-4" /> Desconsiderar planilha</button>
-      </> : undefined}
+      </> : undefined
+import { spansScheduleTransition } from "@/lib/period-schedule";}
     >
       <input ref={inputRef} type="file" accept=".xlsx" className="hidden" onChange={e => { const file = e.target.files?.[0]; if (file) void readFile(file); e.currentTarget.value = ""; }} />
 

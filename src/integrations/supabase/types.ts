@@ -2169,6 +2169,7 @@ export type Database = {
           start_date: string
           status: Database["public"]["Enums"]["period_status"]
           updated_at: string
+          weekly_minutes: number | null
         }
         Insert: {
           closed_at?: string | null
@@ -2184,6 +2185,7 @@ export type Database = {
           start_date: string
           status?: Database["public"]["Enums"]["period_status"]
           updated_at?: string
+          weekly_minutes?: number | null
         }
         Update: {
           closed_at?: string | null
@@ -2199,6 +2201,7 @@ export type Database = {
           start_date?: string
           status?: Database["public"]["Enums"]["period_status"]
           updated_at?: string
+          weekly_minutes?: number | null
         }
         Relationships: []
       }

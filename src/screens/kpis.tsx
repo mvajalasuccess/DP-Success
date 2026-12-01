@@ -7,6 +7,7 @@ import { fetchAttendanceCertificates } from "@/lib/attendance-certificates";
 import { CompanyFilter } from "@/components/company-filter";
 import { balancesByEmployee, occurrenceMinutes, periodForDate, periodRangeLabel, type Period } from "@/lib/dp-model";
 import { countWorkingWeekdays } from "@/lib/feriados";
+import { dailyMinutesForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid, AreaChart, Area, ScatterChart, Scatter, ZAxis } from "recharts";
 
 import { ScreenBrand } from "@/components/screen-brand";
@@ -225,7 +226,7 @@ export function Kpis() {
         { data: employeeRows, error: employeeError },
         { data: holidayRows, error: holidayError },
       ] = await Promise.all([
-        db.from("time_periods").select("id,reference_year,reference_month,start_date,end_date,status").order("start_date", { ascending: false }),
+        db.from("time_periods").select("*").order("start_date", { ascending: false }),
         db.from("employees").select("id,full_name,registration,department_id,birth_date,salary,gender,pension_amount,hire_date,termination_date,status,work_schedule_id,company_id,departments(name)").order("full_name"),
         db.from("holidays").select("holiday_date").eq("is_demo", false),
       ]);
@@ -269,7 +270,7 @@ export function Kpis() {
       setEmployees(parsedEmployees);
       setPeriods(parsedPeriods);
 
-      const years = [...new Set(parsedPeriods.map(p => p.reference_year))].sort((a, b) => b - a);
+      const years = [...new Set(parsedPeriods.filter(p => p.start_date <= todayInSaoPaulo()).map(p => p.reference_year))].sort((a, b) => b - a);
       const firstYear = years[0];
       if (firstYear !== undefined) { setSelectedYear(firstYear); setAppliedYear(firstYear); }
       setIsLoadingPage(false);
@@ -437,10 +438,8 @@ export function Kpis() {
         (schedules.data ?? []).map((row: any) => [String(row.id), Number(row.weekly_minutes)]),
       );
 
-      const dailyMinutesFor = (employee: Employee) => {
-        const weekly = scheduleMinutes.get(employee.workScheduleId ?? "") ?? 0;
-        return weekly > 0 ? weekly / 5 : DEFAULT_DAILY_MINUTES;
-      };
+      const dailyMinutesFor = (period: Period, employee: Employee) =>
+        dailyMinutesForPeriod(period, scheduleMinutes.get(employee.workScheduleId ?? ""));
       const normalizeName = (value: unknown) =>
         String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
       const resolveHistoricalEmployee = (row: any) => {
@@ -544,7 +543,7 @@ export function Kpis() {
           ), (row: any) => String(row.employee_id));
 
           for (const employee of allowedEmployees) {
-            const daily = dailyMinutesFor(employee);
+            const daily = dailyMinutesFor(period, employee);
             const overlaps = employeeOverlapsPeriod(employee, period);
             if (selected && overlaps) participants.add(employee.id);
             const manual = manualByEmployee.get(employee.id);
@@ -594,7 +593,7 @@ export function Kpis() {
                 expected += Number(row.expected_minutes || 0);
                 if (row.worked_minutes != null) worked = (worked ?? 0) + Number(row.worked_minutes);
               }
-              if (expected <= 0 && overlaps) {
+              if ((period.weekly_minutes != null || expected <= 0) && overlaps) {
                 const start = employee.hireDate && employee.hireDate > period.start_date ? employee.hireDate : period.start_date;
                 const end = employee.terminationDate && employee.terminationDate < period.end_date ? employee.terminationDate : period.end_date;
                 expected = Math.round(countWorkingWeekdays(start, end, additionalHolidayDateSet) * daily);
@@ -772,7 +771,7 @@ export function Kpis() {
     chart.show(`${title} · ${row.label}/${appliedYear}`, row.contributors[key] ?? []);
   const totalOvertime = overtimeTotal(metrics);
   const employeesWithOvertime = overtimeEmployees.filter(item => item.total > 0);
-  const defaultKpiYear = periods.length ? Math.max(...periods.map(p => p.reference_year)) : new Date().getFullYear();
+  const defaultKpiYear = periods.find(p => p.start_date <= todayInSaoPaulo())?.reference_year ?? new Date().getFullYear();
 
   // Faixas gerenciais de referência, não limites oficiais universais.
   // Absenteísmo: até 3% dentro da faixa; 3% a <5% atenção; a partir de 5% crítico.
@@ -1049,10 +1048,10 @@ export function Kpis() {
               </div>
               {(
                 companyFilter || selectedMonth !== "todos" || selectedDepartment !== "todos" || selectedEmployees.length > 0 ||
-                selectedYear !== Math.max(...periods.map(p => p.reference_year), new Date().getFullYear())
+                selectedYear !== defaultKpiYear
               ) && (
                 <button type="button" className="kpi-clear justify-self-start xl:justify-self-end" onClick={() => {
-                  const defaultYear = Math.max(...periods.map(p => p.reference_year), new Date().getFullYear());
+                  const defaultYear = defaultKpiYear;
                   setSelectedYear(defaultYear); setAppliedYear(defaultYear);
                   setSelectedMonth("todos"); setAppliedMonth("todos");
                   setSelectedDepartment("todos"); setAppliedDepartment("todos");

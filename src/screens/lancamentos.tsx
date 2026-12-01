@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
+import { todayInSaoPaulo } from "@/lib/period-schedule";
 import { ScreenShell, Modal, inputCls, btnPrimary, btnOutline, btnDanger } from "@/components/screen-shell";
 import {
   CREDIT_TYPES, CREDIT_TYPE_KEYS, type CreditType, type Period, type CreditRow, type DebitRow,
@@ -53,7 +54,7 @@ export function Launches() {
       if (emps.error) throw new Error(emps.error.message);
       setEmployees(emps.data ?? []);
       setPeriods(ps);
-      if (!periodId && ps[0]) setPeriodId(ps[0].id);
+      if (!periodId && ps[0]) setPeriodId((ps.find(p => p.start_date <= todayInSaoPaulo()) ?? ps[0]).id);
       if (!ps.length) setLoading(false);
     } catch (e) { setError((e as Error).message); setLoading(false); }
   }

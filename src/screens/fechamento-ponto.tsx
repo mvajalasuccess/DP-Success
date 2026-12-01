@@ -3,6 +3,7 @@ import { Card } from "@/components/ui/card";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { countWorkingWeekdays } from "@/lib/feriados";
+import { dailyMinutesForPeriod, defaultWeeklyMinutes, overtimeDivisorForPeriod, spansScheduleTransition, standardPeriodRange, todayInSaoPaulo } from "@/lib/period-schedule";
 import { CompanyFilter } from "@/components/company-filter";
 
 import { ScreenBrand } from "@/components/screen-brand";
@@ -12,21 +13,15 @@ type Period = {
   reference_month: number;
   start_date: string;
   end_date: string;
+  weekly_minutes?: number | null;
   status: "aberto" | "em_conferencia" | "fechado";
 };
 
-function localDateString(date: Date) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
 function defaultRange() {
-  const now = new Date();
-  const end = new Date(now.getFullYear(), now.getMonth() + (now.getDate() >= 21 ? 1 : 0), 20);
-  const start = new Date(end.getFullYear(), end.getMonth() - 1, 21);
-  return { start: localDateString(start), end: localDateString(end) };
+  const [year, month, day] = todayInSaoPaulo().split("-").map(Number);
+  const firstDayOfNextPeriod = month === 12 && year === 2026 ? 16 : 21;
+  const reference = new Date(Date.UTC(year, month - 1 + Number(day >= firstDayOfNextPeriod), 1));
+  return standardPeriodRange(reference.getUTCFullYear(), reference.getUTCMonth() + 1);
 }
 
 function formatDate(value: string) {
@@ -64,6 +59,9 @@ export function PointClosing() {
   const [rangeMode, setRangeMode] = useState<"padrao" | "personalizado">("padrao");
   const [startDate, setStartDate] = useState(defaultRange().start);
   const [endDate, setEndDate] = useState(defaultRange().end);
+  const [weeklyHoursInput, setWeeklyHoursInput] = useState<string | null>(null);
+  const weeklyHours = weeklyHoursInput ?? String(defaultWeeklyMinutes(startDate) / 60);
+  const weeklyMinutes = Math.round(Number(weeklyHours) * 60);
   const [selectedPeriod, setSelectedPeriod] = useState<Period | null>(null);
   const [historicalRows, setHistoricalRows] = useState<any[]>([]);
   const [loadingRows, setLoadingRows] = useState(false);
@@ -77,7 +75,7 @@ export function PointClosing() {
     setError("");
     const { data, error } = await supabase
       .from("time_periods")
-      .select("id,reference_year,reference_month,start_date,end_date,status")
+      .select("*")
       .order("end_date", { ascending: false });
 
     if (error) setError(error.message);
@@ -291,8 +289,6 @@ export function PointClosing() {
       inCompetence(e)
     );
 
-    // A carga diária atual é a jornada semanal cadastrada dividida por cinco;
-    // quando não há jornada cadastrada, preservamos o padrão de 08:48.
     const scheduleWeeklyMinutes = new Map(
       (scheduleRows ?? []).map((schedule: any) => [String(schedule.id), Number(schedule.weekly_minutes || 0)]),
     );
@@ -300,7 +296,7 @@ export function PointClosing() {
       const weekly = employee.work_schedule_id
         ? (scheduleWeeklyMinutes.get(String(employee.work_schedule_id)) ?? 0)
         : 0;
-      return weekly > 0 ? weekly / 5 : 528;
+      return dailyMinutesForPeriod(p, weekly);
     };
     const expectedMinutesForEmployee = (employee: any) => {
       const effectiveStart = employee.hire_date && employee.hire_date > p.start_date
@@ -542,6 +538,7 @@ export function PointClosing() {
     setRangeMode("padrao");
     setStartDate(range.start);
     setEndDate(range.end);
+    setWeeklyHoursInput(null);
     setError("");
     setModalOpen(true);
   }
@@ -549,11 +546,9 @@ export function PointClosing() {
   function chooseMode(mode: "padrao" | "personalizado") {
     setRangeMode(mode);
     if (mode === "padrao") {
-      const end = new Date();
-      const rangeEnd = new Date(end.getFullYear(), end.getMonth() + (end.getDate() >= 21 ? 1 : 0), 20);
-      const rangeStart = new Date(rangeEnd.getFullYear(), rangeEnd.getMonth() - 1, 21);
-      setStartDate(localDateString(rangeStart));
-      setEndDate(localDateString(rangeEnd));
+      const range = defaultRange();
+      setStartDate(range.start);
+      setEndDate(range.end);
     }
   }
 
@@ -567,6 +562,19 @@ export function PointClosing() {
       return;
     }
 
+    if (spansScheduleTransition(startDate, endDate)) {
+      setError("Separe o fechamento em duas competências, com corte em 16/12/2026.");
+      return;
+    }
+    if (!Number.isInteger(weeklyMinutes) || weeklyMinutes < 1 || weeklyMinutes > 3600) {
+      setError("Informe uma carga semanal maior que zero e de até 60 horas.");
+      return;
+    }
+    if (periods.some(period => startDate <= period.end_date && endDate >= period.start_date)) {
+      setError("Já existe uma competência que abrange parte do intervalo informado.");
+      return;
+    }
+
     setSaving(true);
     setError("");
 
@@ -576,12 +584,16 @@ export function PointClosing() {
       reference_month: end.getMonth() + 1,
       start_date: startDate,
       end_date: endDate,
+      weekly_minutes: weeklyMinutes,
       status: "aberto" as const,
     };
 
     const { error } = await supabase.from("time_periods").insert(payload);
     if (error) {
-      setError(error.code === "23505" ? "Esse período de fechamento já está cadastrado." : error.message);
+      const missingWeeklyMinutes = error.code === "PGRST204" || error.code === "42703";
+      setError(missingWeeklyMinutes
+        ? "A atualização de jornada por competência ainda precisa ser aplicada no banco de dados."
+        : error.code === "23505" ? "Esse período de fechamento já está cadastrado." : error.message);
     } else {
       setModalOpen(false);
       await load();
@@ -631,13 +643,14 @@ export function PointClosing() {
           <button data-role-sensitive disabled={saving} onClick={openNew} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50"><Plus className="h-4 w-4" /> Nova competência</button>
         </div>
 
-        {error && <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
+        {error && !modalOpen && <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
 
         {selectedPeriod ? (
           <div className="mt-6">
             <Card className="p-5">
               <button type="button" onClick={() => setSelectedPeriod(null)} className="mb-2 inline-flex items-center gap-2 text-xs text-muted-foreground"><ArrowLeft className="h-3.5 w-3.5" /> Voltar para competências</button>
               <h2 className="text-xl font-bold">{periodName(selectedPeriod)}</h2>
+              {selectedPeriod.weekly_minutes != null && <p className="mt-1 text-sm text-muted-foreground">{selectedPeriod.weekly_minutes / 60} h semanais · divisor {overtimeDivisorForPeriod(selectedPeriod)}</p>}
               <div className="mt-4 max-w-sm"><label className="grid gap-1.5 text-sm font-medium"><span>Empresa</span><CompanyFilter value={companyFilter} onChange={setCompanyFilter} /></label></div>
               <p className="mt-1 text-xs text-muted-foreground">
                 {rowsSource === "historical"
@@ -674,7 +687,7 @@ export function PointClosing() {
           periods.length === 0 ? <Card className="p-8 text-center text-muted-foreground">Nenhum fechamento cadastrado.</Card> :
           periods.map(p => (
             <Card key={p.id} className="p-5"><div className="flex flex-col gap-5 lg:flex-row lg:items-center"><div className="flex-1">
-              <h2 className="font-display font-bold">{periodName(p)}</h2><p className="mt-1 text-xs text-muted-foreground">Referência {String(p.reference_month).padStart(2, "0")}/{p.reference_year}</p>
+              <h2 className="font-display font-bold">{periodName(p)}</h2><p className="mt-1 text-xs text-muted-foreground">Referência {String(p.reference_month).padStart(2, "0")}/{p.reference_year}{p.weekly_minutes != null && ` · ${p.weekly_minutes / 60} h semanais · divisor ${overtimeDivisorForPeriod(p)}`}</p>
             </div><div className="flex flex-wrap items-center gap-3">
               <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ${p.status === "fechado" ? "bg-primary/10 text-primary" : "bg-amber-500/10 text-amber-700"}`}>{p.status === "fechado" ? <LockKeyhole className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}{p.status}</span>
               <button disabled={saving} onClick={() => void openPeriod(p)} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground"><CalendarDays className="h-3.5 w-3.5" /> Abrir competência</button>
@@ -697,7 +710,7 @@ export function PointClosing() {
 
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               <button type="button" onClick={() => chooseMode("padrao")} className={`rounded-xl border p-4 text-left ${rangeMode === "padrao" ? "border-primary bg-primary/5" : ""}`}>
-                <p className="font-semibold">Padrão</p><p className="mt-1 text-xs text-muted-foreground">Do dia 21 de um mês ao dia 20 do mês seguinte.</p>
+                <p className="font-semibold">Padrão</p><p className="mt-1 text-xs text-muted-foreground">Usa o calendário de fechamento, incluindo as datas da transição.</p>
               </button>
               <button type="button" onClick={() => chooseMode("personalizado")} className={`rounded-xl border p-4 text-left ${rangeMode === "personalizado" ? "border-primary bg-primary/5" : ""}`}>
                 <p className="font-semibold">Personalizado</p><p className="mt-1 text-xs text-muted-foreground">Escolha qualquer data inicial e final.</p>
@@ -709,9 +722,22 @@ export function PointClosing() {
               <label className="grid gap-1.5 text-sm font-medium">Data final<input type="date" value={endDate} onChange={e => { setEndDate(e.target.value); setRangeMode("personalizado"); }} className="rounded-lg border bg-background px-3 py-2.5 font-normal" /></label>
             </div>
 
-            <div className="mt-4 rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">
-              <strong className="text-foreground">Período:</strong> {formatDate(startDate)} → {formatDate(endDate)}
-            </div>
+            <label className="mt-5 grid gap-1.5 text-sm font-medium">
+              Horas semanais
+              <input type="number" min={1 / 60} max="60" step="any" list="weekly-hours-options"
+                value={weeklyHours} onChange={event => setWeeklyHoursInput(event.target.value)}
+                className="rounded-lg border bg-background px-3 py-2.5 font-normal" />
+              <datalist id="weekly-hours-options">
+                <option value="44" />
+                <option value="42" />
+              </datalist>
+            </label>
+            {weeklyMinutes > 0 && weeklyMinutes <= 3600 && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Jornada diária {minutesToHHMM(dailyMinutesForPeriod({ weekly_minutes: weeklyMinutes }))} · divisor {overtimeDivisorForPeriod({ weekly_minutes: weeklyMinutes }).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}
+              </p>
+            )}
+            {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
 
             <div className="mt-6 flex justify-end gap-2">
               <button onClick={() => setModalOpen(false)} className="rounded-lg border px-4 py-2.5 text-sm">Cancelar</button>

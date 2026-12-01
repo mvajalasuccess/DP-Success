@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
+import { todayInSaoPaulo } from "@/lib/period-schedule";
 import { ScreenShell, inputCls } from "@/components/screen-shell";
 import { CREDIT_TYPES, balancesByEmployee, periodRangeLabel, minutesToHours, formatDateBR, PERIOD_STATUS_LABEL, type PeriodBalance, type CreditType } from "@/lib/dp-model";
 
@@ -101,7 +102,9 @@ export function BankHours() {
   function openAdjustmentNew() {
     setEditingAdjustment(null);
     setAdjustmentDirection("credito");
-    const targetPeriod = rows.find(r => r.period.status === "aberto") ?? rows[0];
+    const today = todayInSaoPaulo();
+    const targetPeriod = rows.find(r => r.period.status === "aberto" && r.period.start_date <= today)
+      ?? rows.find(r => r.period.start_date <= today);
     setAdjustmentDate(targetPeriod?.period.end_date ?? new Date().toISOString().slice(0, 10));
     setAdjustmentHours("");
     setAdjustmentReason("Saldo inicial");
@@ -111,7 +114,9 @@ export function BankHours() {
 
   function openPaymentNew() {
     setEditingPayment(null);
-    const targetPeriod = rows.find(r => r.period.status === "aberto") ?? rows[0];
+    const today = todayInSaoPaulo();
+    const targetPeriod = rows.find(r => r.period.status === "aberto" && r.period.start_date <= today)
+      ?? rows.find(r => r.period.start_date <= today);
     setPaymentDate(targetPeriod?.period.end_date ?? new Date().toISOString().slice(0, 10));
     setPaymentHours("");
     setPaymentJustification("");

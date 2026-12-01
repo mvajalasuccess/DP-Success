@@ -6,9 +6,10 @@ import { ScreenShell, inputCls } from "@/components/screen-shell";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
 import { calculateDsr } from "@/lib/dsr";
+import { overtimeDivisorForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
 import { balancesByEmployee, fetchLaunches, minutesToHours, type PeriodBalance } from "@/lib/dp-model";
 
-type Period = { id: string; reference_year: number; reference_month: number; start_date: string; end_date: string; status: string };
+type Period = { id: string; reference_year: number; reference_month: number; start_date: string; end_date: string; status: string; weekly_minutes?: number | null };
 type Employee = { id: string; full_name: string; company_id?: string | null; salary: number | null; work_schedule_id: string | null; status: string; hire_date: string | null; termination_date: string | null; work_schedules?: { weekly_minutes: number | null } | null };
 type PaymentRow = { id: string; employee_id: string; period_id: string | null; entry_date: string; minutes: number; justification: string | null; created_at?: string };
 type Detail = { key: string; label: string; minutes: number; multiplier: number };
@@ -45,13 +46,18 @@ export function Payments() {
   const [historyVisible, setHistoryVisible] = useState(true);
 
   const allCompetencies = periodId === "todos";
-  const period = periods.find(p => p.id === periodId) ?? (allCompetencies ? [...periods].sort((a, b) => b.end_date.localeCompare(a.end_date))[0] ?? null : null);
+  const period = periods.find(p => p.id === periodId) ?? (allCompetencies ? periods.find(p => p.start_date <= todayInSaoPaulo()) ?? periods[0] ?? null : null);
   const employee = employees.find(e => e.id === employeeId) ?? null;
   const activePayment = payments.find(p => p.employee_id === employeeId && p.period_id === period?.id && !isReversed(p));
   // O total de horas do pagamento deve refletir o saldo mensal distribuído entre as categorias.
   // O adicional noturno compõe as horas pagáveis quando ele é a categoria usada para abater o saldo.
   const totalMinutes = details.reduce((sum, item) => sum + item.minutes, 0);
-  const divisor = employee?.work_schedules?.weekly_minutes ? (Number(employee.work_schedules.weekly_minutes) / 60) * 5 : 220;
+  const employeeWeeklyMinutes = employee?.work_schedules?.weekly_minutes;
+  const applicableDivisors = allCompetencies ? new Set(balances
+    .filter(balance => balance.monthBalance !== 0 || Object.values(balance.composition).some(Boolean))
+    .map(balance => overtimeDivisorForPeriod(balance.period, employeeWeeklyMinutes))) : new Set<number>();
+  const mixedDivisors = applicableDivisors.size > 1;
+  const divisor = applicableDivisors.values().next().value ?? overtimeDivisorForPeriod(period, employeeWeeklyMinutes);
   const hourlyRate = Number((Number(employee?.salary || 0) / divisor).toFixed(4));
   const detailKey = `${periodId}:${employeeId}`;
   const detailsReady = loadedDetailsKey === detailKey && !loadingDetails;
@@ -75,7 +81,7 @@ export function Payments() {
     setError("");
     try {
       const [periodResult, employeeResult] = await Promise.all([
-        supabase.from("time_periods").select("id,reference_year,reference_month,start_date,end_date,status").order("start_date", { ascending: false }),
+        supabase.from("time_periods").select("*").order("start_date", { ascending: false }),
         (supabase as any).from("employees").select("id,full_name,company_id,salary,work_schedule_id,status,hire_date,termination_date,work_schedules(weekly_minutes)").order("full_name"),
       ]);
       if (periodResult.error) throw new Error(periodResult.error.message);
@@ -84,7 +90,7 @@ export function Payments() {
       const nextEmployees = (employeeResult.data ?? []) as unknown as Employee[];
       setPeriods(nextPeriods);
       setEmployees(nextEmployees);
-      if (!periodId && nextPeriods[0]) setPeriodId(nextPeriods[0].id);
+      if (!periodId && nextPeriods[0]) setPeriodId((nextPeriods.find(p => p.start_date <= todayInSaoPaulo()) ?? nextPeriods[0]).id);
       if (!employeeId) {
         const active = nextEmployees.find(e => e.status?.trim().toLowerCase() === "ativo");
         if (active) setEmployeeId(active.id);
@@ -208,7 +214,7 @@ export function Payments() {
   useEffect(() => { void loadDetails(); }, [loadDetails]);
 
   async function confirmPay() {
-    if (!period || !employee || !detailsReady || totalMinutes <= 0 || (!allCompetencies && !dsr)) return;
+    if (!period || !employee || !detailsReady || mixedDivisors || totalMinutes <= 0 || (!allCompetencies && !dsr)) return;
     if (activePayment) {
       setError("Já existe um pagamento ativo para este funcionário nesta competência. Estorne-o antes de registrar outro.");
       setConfirmPayment(false);
@@ -325,7 +331,7 @@ export function Payments() {
           </div>
           {employee && <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 p-4">
             <div><p className="text-xs text-muted-foreground">Salário base cadastrado</p><p className="mt-1 text-lg font-semibold tabular-nums">{money(Number(employee.salary || 0))}</p></div>
-            <div className="text-right"><p className="text-xs text-muted-foreground">Divisor da jornada</p><p className="mt-1 text-lg font-semibold tabular-nums">{divisor}h</p></div>
+            <div className="text-right"><p className="text-xs text-muted-foreground">Divisor da jornada</p><p className="mt-1 text-lg font-semibold tabular-nums">{mixedDivisors ? "Varia por competência" : `${divisor}h`}</p></div>
           </div>}
           <div className="mt-6 flex items-center justify-between gap-3">
             <h3 className="text-sm font-semibold">Composição das horas e valores</h3>
@@ -333,10 +339,11 @@ export function Payments() {
           </div>
           <div className="mt-3 overflow-hidden rounded-xl border">
             <div className="grid grid-cols-[minmax(0,1fr)_82px_112px] gap-2 bg-muted/50 px-3 py-3 text-xs font-semibold text-muted-foreground sm:grid-cols-[minmax(0,1fr)_100px_130px] sm:px-4"><span>Tipo de hora</span><span className="text-right">Horas</span><span className="text-right">Valor</span></div>
-            {loadingDetails ? <div className="p-6 text-center text-sm text-muted-foreground">Carregando composição...</div> : !hasPositiveGeneralBalance ? <div className="p-6 text-center text-sm text-muted-foreground">O funcionário não tem saldo de horas disponível para pagamento.</div> : detailsReady && details.map(item => <div key={item.key} className="grid grid-cols-[minmax(0,1fr)_82px_112px] items-center gap-2 border-t px-3 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_100px_130px] sm:px-4"><span className="font-medium">{item.label}</span><span className="text-right font-mono tabular-nums">{hhmm(item.minutes)}</span><span className="text-right font-semibold tabular-nums">{money((item.minutes / 60) * hourlyRate * item.multiplier)}</span></div>)}
-            {detailsReady && hasPositiveGeneralBalance && <div className="grid grid-cols-[minmax(0,1fr)_82px_112px] items-center gap-2 border-t bg-muted/40 px-3 py-4 text-sm font-bold sm:grid-cols-[minmax(0,1fr)_100px_130px] sm:px-4"><span>Valor total de horas extras</span><span className="text-right font-mono tabular-nums">{hhmm(totalMinutes)}</span><span className="text-right tabular-nums">{money(totalValue)}</span></div>}
+            {loadingDetails ? <div className="p-6 text-center text-sm text-muted-foreground">Carregando composição...</div> : !hasPositiveGeneralBalance ? <div className="p-6 text-center text-sm text-muted-foreground">O funcionário não tem saldo de horas disponível para pagamento.</div> : detailsReady && details.map(item => <div key={item.key} className="grid grid-cols-[minmax(0,1fr)_82px_112px] items-center gap-2 border-t px-3 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_100px_130px] sm:px-4"><span className="font-medium">{item.label}</span><span className="text-right font-mono tabular-nums">{hhmm(item.minutes)}</span><span className="text-right font-semibold tabular-nums">{mixedDivisors ? "—" : money((item.minutes / 60) * hourlyRate * item.multiplier)}</span></div>)}
+            {detailsReady && hasPositiveGeneralBalance && <div className="grid grid-cols-[minmax(0,1fr)_82px_112px] items-center gap-2 border-t bg-muted/40 px-3 py-4 text-sm font-bold sm:grid-cols-[minmax(0,1fr)_100px_130px] sm:px-4"><span>Valor total de horas extras</span><span className="text-right font-mono tabular-nums">{hhmm(totalMinutes)}</span><span className="text-right tabular-nums">{mixedDivisors ? "—" : money(totalValue)}</span></div>}
           </div>
-          {detailsReady && employee && hasPositiveGeneralBalance && <div className="mt-4 rounded-lg border p-3 text-sm"><p className="font-semibold">Memória de cálculo</p><p className="mt-1 text-muted-foreground">Hora normal: {money(hourlyRate)} ({money(Number(employee.salary || 0))} ÷ {divisor}h). HE 60%: hora normal × 1,60. HE 60% + 20% noturno: hora normal × 1,60 × 1,20 = fator 1,92. Os valores são calculados com precisão decimal e exibidos em reais com duas casas decimais.</p><p className="mt-1 text-xs text-muted-foreground">A categoria noturna deve ser usada somente para horas elegíveis conforme a jornada e a convenção coletiva aplicável.</p></div>}
+          {detailsReady && mixedDivisors && <p className="mt-4 text-sm text-muted-foreground">O saldo reúne competências com divisores diferentes. Selecione uma competência para calcular o valor e registrar o pagamento.</p>}
+          {detailsReady && !mixedDivisors && employee && hasPositiveGeneralBalance && <div className="mt-4 rounded-lg border p-3 text-sm"><p className="font-semibold">Memória de cálculo</p><p className="mt-1 text-muted-foreground">Hora normal: {money(hourlyRate)} ({money(Number(employee.salary || 0))} ÷ {divisor}h). HE 60%: hora normal × 1,60. HE 60% + 20% noturno: hora normal × 1,60 × 1,20 = fator 1,92. Os valores são calculados com precisão decimal e exibidos em reais com duas casas decimais.</p><p className="mt-1 text-xs text-muted-foreground">A categoria noturna deve ser usada somente para horas elegíveis conforme a jornada e a convenção coletiva aplicável.</p></div>}
           {detailsReady && employee && hasPositiveGeneralBalance && (
             <section aria-labelledby="payment-dsr-title" className="mt-5 rounded-xl border border-primary/25 bg-primary/5 p-4 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2">
@@ -355,10 +362,10 @@ export function Payments() {
           {employee && balanceForPeriod && balances.length > 0 && balances[balances.length - 1]!.accumulated > 0 && <div className="mt-4 flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm"><WalletCards className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><span className="font-semibold">Saldo do mês (líquido):</span> <span className="font-mono">{hhmm(balanceForPeriod.monthBalance)}</span><p className="mt-1 text-xs text-muted-foreground">{allCompetencies ? "Considera o saldo geral acumulado de todas as competências, já descontados os pagamentos registrados." : "O cálculo usa o saldo mensal como base de HE 60%, descontando a categoria especial aplicável sem duplicar horas."}</p></div></div>}
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="h-4 w-4 text-primary" />O histórico será mantido; o saldo será debitado pelo total de horas.</div>
-            <button data-role-sensitive type="button" onClick={() => setConfirmPayment(true)} disabled={!period || !employee || totalMinutes <= 0 || !detailsReady || (!allCompetencies && !dsr) || saving || Boolean(activePayment) || balances.length === 0 || balances[balances.length - 1]!.accumulated <= 0 || isConsultaOnly()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"><CircleDollarSign className="h-4 w-4" />{activePayment ? "Pagamento já registrado" : "Confirmar pagamento"}</button>
+            <button data-role-sensitive type="button" onClick={() => setConfirmPayment(true)} disabled={!period || !employee || mixedDivisors || totalMinutes <= 0 || !detailsReady || (!allCompetencies && !dsr) || saving || Boolean(activePayment) || balances.length === 0 || balances[balances.length - 1]!.accumulated <= 0 || isConsultaOnly()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"><CircleDollarSign className="h-4 w-4" />{activePayment ? "Pagamento já registrado" : "Confirmar pagamento"}</button>
           </div>
           {activePayment && <p className="mt-2 text-xs text-amber-700">Já existe um pagamento ativo para esta competência e funcionário. Para corrigir, utilize o estorno no histórico abaixo.</p>}
-          {confirmPayment && detailsReady && <div className="mt-4 rounded-xl border border-primary/30 bg-primary/5 p-4"><p className="font-semibold">Confirmar pagamento?</p><p className="mt-1 text-sm text-muted-foreground">Serão registrados {hhmm(totalMinutes)} e {money(paymentValue)} {dsr ? `(inclui ${money(dsr.amountCents / 100)} de DSR)` : "(valor das horas extras)"} para {employee?.full_name}. O saldo geral será debitado em {hhmm(totalMinutes)}; os cálculos históricos não serão recalculados.</p><div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setConfirmPayment(false)} className="rounded-lg border px-3 py-2 text-sm">Cancelar</button><button data-role-sensitive type="button" onClick={() => void confirmPay()} disabled={saving} className="rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">{saving ? "Registrando..." : "Sim, confirmar"}</button></div></div>}
+          {confirmPayment && detailsReady && !mixedDivisors && <div className="mt-4 rounded-xl border border-primary/30 bg-primary/5 p-4"><p className="font-semibold">Confirmar pagamento?</p><p className="mt-1 text-sm text-muted-foreground">Serão registrados {hhmm(totalMinutes)} e {money(paymentValue)} {dsr ? `(inclui ${money(dsr.amountCents / 100)} de DSR)` : "(valor das horas extras)"} para {employee?.full_name}. O saldo geral será debitado em {hhmm(totalMinutes)}; os cálculos históricos não serão recalculados.</p><div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setConfirmPayment(false)} className="rounded-lg border px-3 py-2 text-sm">Cancelar</button><button data-role-sensitive type="button" onClick={() => void confirmPay()} disabled={saving} className="rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">{saving ? "Registrando..." : "Sim, confirmar"}</button></div></div>}
         </Card>
         <div className="space-y-4">
           <Card className="p-5">
@@ -366,7 +373,7 @@ export function Payments() {
             <dl className="mt-5 grid grid-cols-2 gap-3">
               {[
                 { label: "Total de horas", value: hhmm(totalMinutes) },
-                { label: "Valor total de horas extras", value: money(totalValue) },
+                { label: "Valor total de horas extras", value: mixedDivisors ? "—" : money(totalValue) },
                 { label: "Valor do DSR", value: dsr ? money(dsr.amountCents / 100) : "—" },
                 { label: "Valor total com DSR", value: dsr ? money(paymentValue) : "—" },
               ].map(({ label, value }) => (

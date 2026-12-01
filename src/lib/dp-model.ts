@@ -20,6 +20,7 @@ export const CREDIT_TYPE_KEYS = Object.keys(CREDIT_TYPES) as CreditType[];
 
 export type Period = {
   id: string; reference_year: number; reference_month: number;
+  weekly_minutes?: number | null;
   start_date: string; end_date: string; status: "aberto" | "em_conferencia" | "fechado";
 };
 export type CreditRow = { id: string; employee_id: string; reference_date: string; minutes: number; launch_type: CreditType; launch_group_id: string | null; period_id: string | null; notes: string | null };
@@ -102,7 +103,7 @@ function check<T>(r: { data: T | null; error: { message: string } | null }): T {
 }
 
 export async function fetchPeriods(): Promise<Period[]> {
-  return check(await supabase.from("time_periods").select("id,reference_year,reference_month,start_date,end_date,status").order("start_date", { ascending: false })) as Period[];
+  return check(await supabase.from("time_periods").select("*").order("start_date", { ascending: false })) as Period[];
 }
 export async function fetchActiveEmployees() {
   return check(await supabase.from("employees").select("id,full_name,department_id,position_id,status,departments(name)").order("full_name")) as Array<{ id: string; full_name: string; department_id: string | null; position_id: string | null; status: string; departments: { name: string } | null }>;
@@ -289,8 +290,8 @@ const isJoseLuciano = employeeName.includes("JOSE LUCIANO") || employeeName.incl
     const historicalComp = historicalByPeriod.get(period.id);
     const override = overridesByPeriod.get(period.id);
     let comp = historicalComp ?? composeMinutes(
-      launches.credits.filter(r => r.period_id === period.id || inRange(r.reference_date, period)),
-      launches.debits.filter(r => r.period_id === period.id || inRange(r.entry_date, period)),
+      launches.credits.filter(r => r.period_id ? r.period_id === period.id : inRange(r.reference_date, period)),
+      launches.debits.filter(r => r.period_id ? r.period_id === period.id : inRange(r.entry_date, period)),
     );
 
     if (override) {
@@ -484,8 +485,8 @@ const isJoseLuciano = employeeNameNormalized.includes("JOSE LUCIANO") || employe
     const historicalComp = historicalByPeriod.get(period.id);
     const override = overridesByPeriod.get(period.id);
     let comp = historicalComp ?? composeMinutes(
-      launches.credits.filter(r => r.period_id === period.id || inRange(r.reference_date, period)),
-      launches.debits.filter(r => r.period_id === period.id || inRange(r.entry_date, period)),
+      launches.credits.filter(r => r.period_id ? r.period_id === period.id : inRange(r.reference_date, period)),
+      launches.debits.filter(r => r.period_id ? r.period_id === period.id : inRange(r.entry_date, period)),
     );
 
     if (override) {
@@ -585,7 +586,7 @@ export async function balancesByEmployees(employeeIds: string[]): Promise<Record
   const ids = [...new Set(employeeIds.filter(Boolean))];
   if (!ids.length) return {};
   const [periodsResult, creditsResult, debitsResult, historicalResult, overridesResult, adjustmentsResult, paymentsResult, employeesResult] = await Promise.all([
-    supabase.from("time_periods").select("id,reference_year,reference_month,start_date,end_date,status").order("start_date", { ascending: false }),
+    supabase.from("time_periods").select("*").order("start_date", { ascending: false }),
     supabase.from("overtime_records").select("id,employee_id,reference_date,minutes,launch_type,launch_group_id,period_id,notes").in("employee_id", ids),
     supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,launch_group_id,period_id,justification").eq("kind", "debito").in("employee_id", ids),
     supabase.from("historical_kpi_data").select("period_id,employee_id,registration,employee_name,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").in("employee_id", ids),

@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { DocumentAuditImport } from "@/components/document-audit-import";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
+import { todayInSaoPaulo } from "@/lib/period-schedule";
 
 import { ScreenBrand } from "@/components/screen-brand";
 type Employee = { id: string; full_name: string; status?: string; hire_date?: string | null; termination_date?: string | null; company_id?: string | null };
@@ -93,7 +94,10 @@ export function Atestados() {
 
   const referenceDate = mode === "declaracao" ? declarationForm.occurrence_date : form.start_date;
   const selectedEditingRecord = (mode === "declaracao" ? editingDeclaration : editing);
-  const openPeriod = periods.find(period => period.status === "aberto");
+  const today = todayInSaoPaulo();
+  const openPeriod = periods.find(period => period.status === "aberto" &&
+    period.start_date <= referenceDate && period.end_date >= referenceDate)
+    ?? periods.find(period => period.status === "aberto" && period.start_date <= today);
   const employeesForDate = employees.filter(employee => {
     if (employee.id === selectedEditingRecord?.employee_id) return true;
     if (companyFilter && employee.company_id !== companyFilter) return false;

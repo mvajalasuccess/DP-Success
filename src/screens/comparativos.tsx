@@ -8,8 +8,9 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 
 import { ScreenBrand } from "@/components/screen-brand";
 import { periodRangeLabel } from "@/lib/dp-model";
+import { dailyMinutesForPeriod } from "@/lib/period-schedule";
 type Employee = { id: string; full_name: string; company_id?: string | null; status?: string | null };
-type Period = { id: string; reference_year: number; reference_month: number; start_date: string; end_date: string };
+type Period = { id: string; reference_year: number; reference_month: number; start_date: string; end_date: string; weekly_minutes?: number | null };
 type Totals = { he60: number; he60_20: number; he100: number; he20: number; interjornada: number; debitos: number; faltas: number; atestados: number };
 const EMPTY: Totals = { he60: 0, he60_20: 0, he100: 0, he20: 0, interjornada: 0, debitos: 0, faltas: 0, atestados: 0 };
 const ABSENCE_CODES = ["falta", "falta_justificada", "falta_injustificada"];
@@ -166,7 +167,7 @@ export function Comparativos() {
         const db = supabase as any;
         const [{ data: employeeData, error: employeeError }, { data: periodData, error: periodError }] = await Promise.all([
           db.from("employees").select("id,full_name,company_id,status").order("full_name"),
-          db.from("time_periods").select("id,reference_year,reference_month,start_date,end_date").order("start_date", { ascending: false }),
+          db.from("time_periods").select("*").order("start_date", { ascending: false }),
         ]);
         if (employeeError) throw employeeError;
         if (periodError) throw periodError;
@@ -229,6 +230,7 @@ export function Comparativos() {
       const historicalKeys = new Set(
         historical.map((row: any) => keyFor(String(row.employee_id), String(row.period_id))),
       );
+      const periodById = new Map(periodsSelected.map(period => [period.id, period]));
       const overridesByKey = new Map(
         overrides.map((row: any) => [keyFor(String(row.employee_id), String(row.period_id)), row]),
       );
@@ -268,7 +270,7 @@ export function Comparativos() {
         t.interjornada += Number(source.interjornada_minutes || 0);
         t.debitos += Math.abs(Number(source.debit_minutes || 0));
         t.faltas += Number(source.absence_quantity || 0);
-        t.atestados += Math.max(0, Number(source.certificate_minutes || 0)) / 528;
+        t.atestados += Math.max(0, Number(source.certificate_minutes || 0)) / dailyMinutesForPeriod(periodById.get(String(row.period_id)));
       }
 
       // Operational launches fill only periods without a historical BASE row or
@@ -340,7 +342,7 @@ export function Comparativos() {
         t.interjornada += Number(row.interjornada_minutes || 0);
         t.debitos += Math.abs(Number(row.debit_minutes || 0));
         t.faltas += Number(row.absence_quantity || 0);
-        t.atestados += Math.max(0, Number(row.certificate_minutes || 0)) / 528;
+        t.atestados += Math.max(0, Number(row.certificate_minutes || 0)) / dailyMinutesForPeriod(periodById.get(String(row.period_id)));
       }
 
       if (isCurrent()) setTotals(next);

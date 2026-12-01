@@ -32,6 +32,7 @@ const Ferias = lazy(() => import("@/screens/ferias").then(m => ({ default: m.Fer
 const Passivos = lazy(() => import("@/screens/passivos").then(m => ({ default: m.Passivos })));
 const PontoAvulso = lazy(() => import("@/screens/ponto-avulso").then(m => ({ default: m.PontoAvulso })));
 import { countWorkingWeekdays } from "@/lib/feriados";
+import { dailyMinutesForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
 import { balancesByEmployees } from "@/lib/dp-model";
 
 export const Route = createFileRoute("/")({
@@ -526,7 +527,7 @@ function DashboardHome() {
       // Os dados operacionais são buscados depois, já filtrados pela competência.
       const [emps, comp] = await Promise.all([
         db.from("employees").select("id,full_name,department_id,work_schedule_id,hire_date,termination_date,status,company_id,departments(name)"),
-        db.from("time_periods").select("id,reference_year,reference_month,start_date,end_date,status").order("reference_year", { ascending: false }).order("reference_month", { ascending: false }).limit(1),
+        db.from("time_periods").select("*").lte("start_date", todayInSaoPaulo()).order("start_date", { ascending: false }).limit(1),
       ]);
 
       // Mantém no Dashboard as mesmas datas de desligamento já validadas
@@ -607,13 +608,13 @@ function DashboardHome() {
             { data: [], error: null },
             { data: [], error: null },
           ];
-      const scheduleMap = new Map((scheduleRows.data ?? []).map((s: any) => [String(s.id), Number(s.weekly_minutes || 0) / 5]));
+      const scheduleMap = new Map<string, number>((scheduleRows.data ?? []).map((s: any) => [String(s.id), Number(s.weekly_minutes || 0)]));
       const additionalHolidayDates = new Set(
         (holidayRows.data ?? []).map((row: any) => String(row.holiday_date).slice(0, 10)),
       );
       const dailyMinutes = (employeeId: string) => {
         const employee = employees.find((e: any) => e.id === employeeId);
-        return employee?.work_schedule_id ? (scheduleMap.get(String(employee.work_schedule_id)) ?? 528) : 528;
+        return dailyMinutesForPeriod(competence, scheduleMap.get(String(employee?.work_schedule_id ?? "")));
       };
       const overtimeData = overtimeRows.data ?? [];
       const occurrences = occ.data ?? [];
@@ -720,14 +721,13 @@ function DashboardHome() {
           (timeExpectedByEmployee.get(String(x.employee_id)) ?? 0) + Number(x.expected_minutes || 0),
         );
       });
-      // Mesma regra do KPI para competências atuais: usa o previsto do ponto
-      // quando informado; caso contrário, 08:48 por dia útil.
+      // A carga explícita da competência define as horas previstas.
       const expectedMinutes = competence
         ? employees.reduce((sum: number, employee: any) => {
             const override = overrideByEmployee.get(String(employee.id));
             if (override) return sum + Number(override.expected_minutes || 0);
             const recordedExpected = timeExpectedByEmployee.get(String(employee.id));
-            if (recordedExpected !== undefined) return sum + recordedExpected;
+            if (competence.weekly_minutes == null && recordedExpected !== undefined) return sum + recordedExpected;
             const start = employee.hire_date && employee.hire_date > competence.start_date ? employee.hire_date : competence.start_date;
             const end = employee.termination_date && employee.termination_date < competence.end_date ? employee.termination_date : competence.end_date;
             if (end < start) return sum;
@@ -871,8 +871,8 @@ function DashboardHome() {
     const { data: competence, error: competenceError } = await supabase
       .from("time_periods")
       .select("id")
-      .order("reference_year", { ascending: false })
-      .order("reference_month", { ascending: false })
+      .lte("start_date", todayInSaoPaulo())
+      .order("start_date", { ascending: false })
       .limit(1)
       .maybeSingle();
 
