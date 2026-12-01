@@ -408,8 +408,9 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
           <div className="space-y-3 p-4 sm:p-5">
             <p aria-live="polite" className="text-sm text-muted-foreground">{historyEmployeeCount} {pj ? "prestador(es) com registros" : "funcionário(s) com registros"}</p>
             {historyGroups.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">Nenhum registro encontrado para os filtros atuais.</p>}
-            {historyGroups.sort((a, b) => a.sortDate.localeCompare(b.sortDate) ||
-              employeeName(a.blocks[0]!).localeCompare(employeeName(b.blocks[0]!), "pt-BR")).map(({ key, blocks }) => {
+            {historyGroups.sort((a, b) => employeeName(a.blocks[0]!).localeCompare(employeeName(b.blocks[0]!), "pt-BR") ||
+              a.blocks[0]!.employee_id.localeCompare(b.blocks[0]!.employee_id) ||
+              a.sortDate.localeCompare(b.sortDate)).map(({ key, blocks }) => {
               const period = blocks[0]!;
               const paidSettlement = blocks.some(isPaidSettlement);
               const leaveBlocks = blocks.filter(p => hasLeaveDates(p) || (!isSettlementOnly(p) && !isPaidSettlement(p)));
