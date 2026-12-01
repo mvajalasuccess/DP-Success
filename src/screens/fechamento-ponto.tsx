@@ -726,7 +726,7 @@ export function PointClosing() {
               Horas semanais
               <input type="number" min={1 / 60} max="60" step="any" list="weekly-hours-options"
                 value={weeklyHours} onChange={event => setWeeklyHoursInput(event.target.value)}
-                className="rounded-lg border bg-background px-3 py-2.5 font-normal" />
+                className="rounded-lg border bg-background px-3 py-2.5 font-normal [-moz-appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
               <datalist id="weekly-hours-options">
                 <option value="44" />
                 <option value="42" />
