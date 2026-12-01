@@ -7,7 +7,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
 import { calculateDsr } from "@/lib/dsr";
 import { overtimeDivisorForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
-import { balancesByEmployee, fetchLaunches, minutesToHours, type PeriodBalance } from "@/lib/dp-model";
+import { availableForPayment, balancesByEmployee, emptyComposition, minutesToHours, type PeriodBalance } from "@/lib/dp-model";
+import { splitPayableOvertime } from "@/lib/overtime-composition";
 
 type Period = { id: string; reference_year: number; reference_month: number; start_date: string; end_date: string; status: string; weekly_minutes?: number | null };
 type Employee = { id: string; full_name: string; company_id?: string | null; salary: number | null; work_schedule_id: string | null; status: string; hire_date: string | null; termination_date: string | null; work_schedules?: { weekly_minutes: number | null } | null };
@@ -128,28 +129,17 @@ export function Payments() {
     setLoadingDetails(true);
     setError("");
     try {
-      const [historicalResult, overrideResult, paymentResult, balanceResult, launchResult] = await Promise.all([
-        supabase.from("historical_kpi_data").select("employee_id,period_id,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes").eq("employee_id", employeeId).eq("period_id", period.id).maybeSingle(),
-        (supabase as any).from("point_closing_overrides").select("employee_id,period_id,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes").eq("employee_id", employeeId).eq("period_id", period.id).maybeSingle(),
+      const [paymentResult, balanceResult] = await Promise.all([
         (allCompetencies
           ? supabase.from("bank_hours").select("id,employee_id,period_id,entry_date,minutes,justification,created_at").eq("kind", "pagamento_he")
           : supabase.from("bank_hours").select("id,employee_id,period_id,entry_date,minutes,justification,created_at").eq("period_id", period.id).eq("kind", "pagamento_he")
         ).order("created_at", { ascending: false }),
         balancesByEmployee(employeeId),
-        fetchLaunches({ employeeId, start: period.start_date, end: period.end_date }),
       ]);
       if (request !== detailRequest.current) return;
-      if (historicalResult.error) throw new Error(historicalResult.error.message);
-      if (overrideResult.error && !String(overrideResult.error.message ?? "").toLowerCase().includes("point_closing_overrides")) throw new Error(overrideResult.error.message);
       if (paymentResult.error) throw new Error(paymentResult.error.message);
 
       setLoadedDetailsKey(detailKey);
-      const historical = historicalResult.data as any;
-      const override = overrideResult.data as any;
-      const source = override ?? historical;
-      const credits = launchResult.credits.filter(row => row.reference_date >= period.start_date && row.reference_date <= period.end_date);
-      const sumType = (type: string) => credits.filter(row => row.launch_type === type).reduce((sum, row) => sum + Math.abs(Number(row.minutes) || 0), 0);
-      const hasHistorical = Boolean(source);
       const periodBalance = balanceResult.find(b => b.period.id === period.id);
       // A tela de pagamentos só calcula quando o saldo geral acumulado do funcionário é positivo.
       // O último saldo acumulado considera todas as competências, ajustes e pagamentos já registrados.
@@ -160,42 +150,20 @@ export function Payments() {
         setBalances(balanceResult);
         return;
       }
-      const composition = periodBalance?.composition;
-      const aggregateComposition = allCompetencies ? balanceResult.reduce((total, row) => ({
-        HE_60: total.HE_60 + Number(row.composition.HE_60 || 0),
-        HE_60_NOTURNO: total.HE_60_NOTURNO + Number(row.composition.HE_60_NOTURNO || 0),
-        HE_100: total.HE_100 + Number(row.composition.HE_100 || 0),
-        ADICIONAL_NOTURNO: total.ADICIONAL_NOTURNO + Number(row.composition.ADICIONAL_NOTURNO || 0),
-      }), { HE_60: 0, HE_60_NOTURNO: 0, HE_100: 0, ADICIONAL_NOTURNO: 0 }) : null;
-      const nightMinutes = Math.max(0, allCompetencies
-        ? Number(aggregateComposition?.ADICIONAL_NOTURNO || 0)
-        : hasHistorical ? Number(source.he_20_minutes || 0)
-        : (composition?.ADICIONAL_NOTURNO ?? sumType("ADICIONAL_NOTURNO")));
-      const gross60 = Math.max(0, allCompetencies
-        ? Number(aggregateComposition?.HE_60 || 0)
-        : hasHistorical ? Number(source.he_60_minutes || 0) : (composition?.HE_60 ?? sumType("HE_60")));
-      const gross60Night = Math.max(0, allCompetencies
-        ? Number(aggregateComposition?.HE_60_NOTURNO || 0)
-        : hasHistorical ? Number(source.he_60_night_minutes || 0) : (composition?.HE_60_NOTURNO ?? sumType("HE_60_NOTURNO")));
-      const gross100 = Math.max(0, allCompetencies
-        ? Number(aggregateComposition?.HE_100 || 0)
-        : hasHistorical ? Number(source.he_100_minutes || 0) : (composition?.HE_100 ?? sumType("HE_100")));
-      const targetPayable = Math.max(0, Number(allCompetencies
-        ? balanceResult[balanceResult.length - 1]?.accumulated ?? 0
-        : periodBalance?.monthBalance ?? 0));
-      // Regra da tela: HE 60% parte do saldo mensal. Se houver HE 60% + 20%,
-      // desconta essa categoria; caso contrário, desconta o adicional noturno de 20%.
-      // HE 100% também fica separado, para não misturar categorias nem duplicar horas.
-      const has60Night = gross60Night > 0;
-      const payable60Night = has60Night ? Math.min(gross60Night, targetPayable) : 0;
-      const payable100 = Math.min(gross100, Math.max(0, targetPayable - payable60Night - (has60Night ? 0 : Math.min(nightMinutes, targetPayable))));
-      const payableNight = has60Night ? 0 : Math.min(nightMinutes, Math.max(0, targetPayable - payable100));
-      const payable60 = Math.max(0, targetPayable - payable60Night - payable100 - payableNight);
+      const composition = allCompetencies ? balanceResult.reduce((total, row) => ({
+        ...total,
+        HE_60_NOTURNO: total.HE_60_NOTURNO + row.composition.HE_60_NOTURNO,
+        HE_100: total.HE_100 + row.composition.HE_100,
+        HE_100_NOTURNO: total.HE_100_NOTURNO + row.composition.HE_100_NOTURNO,
+        ADICIONAL_NOTURNO: total.ADICIONAL_NOTURNO + row.composition.ADICIONAL_NOTURNO,
+      }), emptyComposition()) : periodBalance?.composition ?? emptyComposition();
+      const target = allCompetencies ? generalBalance : availableForPayment(balanceResult, period.id);
+      const payable = splitPayableOvertime(composition, target);
       const nextDetails: Detail[] = [
-        { key: "he60", label: "Hora extra 60%", minutes: payable60, multiplier: 1.6 },
-        { key: "he60night", label: "Hora extra 60% + 20% noturno", minutes: payable60Night, multiplier: 1.92 },
-        { key: "he100", label: "Hora extra 100%", minutes: payable100, multiplier: 2 },
-        { key: "night", label: "Adicional noturno 20%", minutes: payableNight, multiplier: 0.2 },
+        { key: "he60", label: "Hora extra 60%", minutes: payable.he60, multiplier: 1.6 },
+        { key: "he60night", label: "Hora extra 60% + 20% noturno", minutes: payable.he60Night, multiplier: 1.92 },
+        { key: "he100", label: "Hora extra 100%", minutes: payable.he100, multiplier: 2 },
+        { key: "night", label: "Adicional noturno 20%", minutes: payable.night, multiplier: 0.2 },
       ];
       setDetails(nextDetails);
       setPayments((paymentResult.data ?? []) as PaymentRow[]);
@@ -359,7 +327,7 @@ export function Payments() {
             </section>
           )}
           {employee && balances.length > 0 && balances[balances.length - 1]!.accumulated <= 0 && <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm"><p className="font-semibold">Pagamento indisponível</p><p className="mt-1 text-muted-foreground">O funcionário não tem saldo de horas disponível para pagamento.</p></div>}
-          {employee && balanceForPeriod && balances.length > 0 && balances[balances.length - 1]!.accumulated > 0 && <div className="mt-4 flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm"><WalletCards className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><span className="font-semibold">Saldo do mês (líquido):</span> <span className="font-mono">{hhmm(balanceForPeriod.monthBalance)}</span><p className="mt-1 text-xs text-muted-foreground">{allCompetencies ? "Considera o saldo geral acumulado de todas as competências, já descontados os pagamentos registrados." : "O cálculo usa o saldo mensal como base de HE 60%, descontando a categoria especial aplicável sem duplicar horas."}</p></div></div>}
+          {employee && balanceForPeriod && balances.length > 0 && balances[balances.length - 1]!.accumulated > 0 && <div className="mt-4 flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm"><WalletCards className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><span className="font-semibold">Saldo do mês (líquido):</span> <span className="font-mono">{hhmm(balanceForPeriod.monthBalance)}</span><p className="mt-1 text-xs text-muted-foreground">{allCompetencies ? "Considera o saldo geral acumulado de todas as competências, já descontados os pagamentos registrados." : "O cálculo usa o saldo disponível da competência após compensar débitos anteriores e pagamentos registrados."}</p></div></div>}
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="h-4 w-4 text-primary" />O histórico será mantido; o saldo será debitado pelo total de horas.</div>
             <button data-role-sensitive type="button" onClick={() => setConfirmPayment(true)} disabled={!period || !employee || mixedDivisors || totalMinutes <= 0 || !detailsReady || (!allCompetencies && !dsr) || saving || Boolean(activePayment) || balances.length === 0 || balances[balances.length - 1]!.accumulated <= 0 || isConsultaOnly()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"><CircleDollarSign className="h-4 w-4" />{activePayment ? "Pagamento já registrado" : "Confirmar pagamento"}</button>

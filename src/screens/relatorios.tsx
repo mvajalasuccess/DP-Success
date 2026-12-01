@@ -3,9 +3,11 @@ import { Card } from "@/components/ui/card";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
+import { fetchAllRows } from "@/lib/api/paginated-rows";
 import { countWorkingWeekdays } from "@/lib/feriados";
 import { dailyMinutesForPeriod, overtimeDivisorForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
-import { balancesByEmployees, minutesToHours } from "@/lib/dp-model";
+import { splitPayableOvertime } from "@/lib/overtime-composition";
+import { availableForPayment, balancesByEmployees, composeMinutes, minutesToHours } from "@/lib/dp-model";
 import { compareAttendanceDates, expandAttendance } from "@/lib/historical-attendance-details";
 
 import { ScreenBrand } from "@/components/screen-brand";
@@ -241,9 +243,9 @@ async function loadClosingRows(db: any, period: Period, companyId = "") {
     db.from("employees")
       .select("id,full_name,registration,department_id,position_id,hire_date,termination_date,status,work_schedule_id,company_id,work_schedules(weekly_minutes),departments(name),positions(name)")
       .order("full_name"),
-    db.from("overtime_records")
-      .select("employee_id,period_id,minutes,launch_type")
-      .eq("period_id", period.id),
+    fetchAllRows((from, to) => db.from("overtime_records")
+      .select("employee_id,period_id,minutes,launch_type,launch_group_id,reference_date,notes")
+      .or(`period_id.eq.${period.id},and(period_id.is.null,reference_date.gte.${period.start_date},reference_date.lte.${period.end_date})`).order("id").range(from, to)),
     db.from("occurrences")
       .select("employee_id,period_id,quantity,unit,occurrence_types(code)")
       .eq("period_id", period.id),
@@ -298,11 +300,6 @@ async function loadClosingRows(db: any, period: Period, companyId = "") {
     let declarationMinutes = 0;
     let extraAllowanceMinutes = 0;
     let debitMinutes = 0;
-    let he60 = 0;
-    let he60Night = 0;
-    let he100 = 0;
-    let he20 = 0;
-    let interjornada = 0;
 
     for (const occurrence of occurrencesByEmployee.get(String(id)) ?? []) {
       if (occurrence.employee_id !== id) continue;
@@ -338,16 +335,7 @@ async function loadClosingRows(db: any, period: Period, companyId = "") {
       if (debit.employee_id === id) debitMinutes += Math.abs(Number(debit.minutes || 0));
     }
 
-    for (const overtime of overtimeByEmployee.get(String(id)) ?? []) {
-      if (overtime.employee_id !== id) continue;
-      const minutes = Math.abs(Number(overtime.minutes || 0));
-      const type = String(overtime.launch_type ?? "").toUpperCase();
-      if (type === "HE_60") he60 += minutes;
-      else if (type === "HE_60_NOTURNO") he60Night += minutes;
-      else if (type === "HE_100" || type === "HE_100_NOTURNO") he100 += minutes;
-      else if (type === "ADICIONAL_NOTURNO") he20 += minutes;
-      else if (type === "INTERJORNADA_50") interjornada += minutes;
-    }
+    const overtime = composeMinutes(overtimeByEmployee.get(String(id)) ?? [], []);
 
     // Abonos refletem as ocorrências folga_abonada/abono; atestados e declarações
     // permanecem em campos próprios. A folga descontada segue somente informativa.
@@ -367,11 +355,11 @@ async function loadClosingRows(db: any, period: Period, companyId = "") {
       declaration_minutes: declarationMinutes,
       allowance_minutes: allowanceTotal,
       debit_minutes: debitMinutes,
-      he_60_minutes: he60,
-      he_60_night_minutes: he60Night,
-      he_100_minutes: he100,
-      he_20_minutes: he20,
-      interjornada_minutes: interjornada,
+      he_60_minutes: overtime.HE_60,
+      he_60_night_minutes: overtime.HE_60_NOTURNO,
+      he_100_minutes: overtime.HE_100 + overtime.HE_100_NOTURNO,
+      he_20_minutes: overtime.ADICIONAL_NOTURNO,
+      interjornada_minutes: overtime.INTERJORNADA_50,
       has_manual_override: false,
       extra_allowance_minutes: extraAllowanceMinutes,
     };
@@ -957,30 +945,10 @@ export function Relatorios() {
         for (const employee of employeesInPeriod) {
           const employeeBalances = balancesById[String(employee.id)] ?? [];
           const periodBalance = employeeBalances.find((item: any) => item.period.id === competence.id);
-          const generalBalance = employeeBalances.length
-            ? Number(employeeBalances[employeeBalances.length - 1]!.accumulated ?? 0)
-            : 0;
-
-          // A tela Pagamentos não cria composição quando o saldo geral acumulado não é positivo.
-          if (!periodBalance || generalBalance <= 0) continue;
-
-          const composition = periodBalance.composition;
-          const nightMinutes = Math.max(0, Number(composition?.ADICIONAL_NOTURNO ?? 0));
-          const gross60Night = Math.max(0, Number(composition?.HE_60_NOTURNO ?? 0));
-          const gross100 = Math.max(0, Number(composition?.HE_100 ?? 0));
-          const targetPayable = Math.max(0, Number(periodBalance.monthBalance ?? 0));
-
-          // Mesma distribuição de categorias e precedência da tela Pagamentos.
-          const has60Night = gross60Night > 0;
-          const payable60Night = has60Night ? Math.min(gross60Night, targetPayable) : 0;
-          const payable100 = Math.min(
-            gross100,
-            Math.max(0, targetPayable - payable60Night - (has60Night ? 0 : Math.min(nightMinutes, targetPayable)))
-          );
-          const payableNight = has60Night
-            ? 0
-            : Math.min(nightMinutes, Math.max(0, targetPayable - payable100));
-          const payable60 = Math.max(0, targetPayable - payable60Night - payable100 - payableNight);
+          if (!periodBalance) continue;
+          const target = availableForPayment(employeeBalances, competence.id);
+          const { he60: payable60, he60Night: payable60Night, he100: payable100, night: payableNight } =
+            splitPayableOvertime(periodBalance.composition, target);
 
           const divisor = overtimeDivisorForPeriod(competence, employee.work_schedules?.weekly_minutes);
           // Arredonda a hora normal a quatro casas antes de aplicar os adicionais.

@@ -8,8 +8,9 @@ import { ScreenShell, Modal, inputCls, btnPrimary, btnOutline, btnDanger } from 
 import {
   CREDIT_TYPES, CREDIT_TYPE_KEYS, type CreditType, type Period, type CreditRow, type DebitRow,
   fetchPeriods, fetchLaunches, periodForDate, periodRangeLabel, hoursToMinutes, minutesToHours,
-  formatDateBR, composeMinutes, creditTotal, balanceOf,
+  formatDateBR, composeMinutes,
 } from "@/lib/dp-model";
+import { bankCreditMinutes, reconcilePdfCredits } from "@/lib/overtime-composition";
 
 type Employee = { id: string; full_name: string; status?: string; hire_date?: string | null; termination_date?: string | null; company_id?: string | null };
 type Group = { key: string; groupId: string | null; employee_id: string; date: string; credits: CreditRow[]; debits: DebitRow[] };
@@ -111,22 +112,15 @@ export function Launches() {
   }
   function openEdit(g: Group) {
     setEditing(g); setEmployeeId(g.employee_id); setDate(g.date);
-    const ls = g.credits.map(c => ({ type: c.launch_type, hours: minutesToHours(c.minutes) }));
+    const ls = reconcilePdfCredits(g.credits).map(c => ({ type: c.launch_type, hours: minutesToHours(c.minutes) }));
     setLines(ls.length ? ls : [{ type: "HE_60", hours: "00:00" }]);
     setDebitHours(minutesToHours(g.debits.reduce((s, d) => s + Math.abs(d.minutes), 0)));
     setError(""); setOpen(true);
   }
 
-  // Na tela de Lançamentos, HE 60% + 20% entra no saldo das competências
-  // atuais (ago/2026 em diante), mas não no histórico importado de jan-jul.
   function launchCreditTotal(comp: ReturnType<typeof composeMinutes>, launchDate?: string) {
-    const includeHe60Night = Boolean(launchDate && launchDate > "2026-07-20");
-    // Desde a competência encerrada em 20/10/2026, adicional noturno é visual
-    // e não deve compor o crédito/saldo. Preserva o comportamento histórico.
-    const additionalNightInformational = Boolean(launchDate && launchDate >= "2026-10-20");
-    return creditTotal(comp)
-      + (includeHe60Night ? comp.HE_60_NOTURNO : 0)
-      - (additionalNightInformational ? comp.ADICIONAL_NOTURNO : 0);
+    const competence = launchDate ? periodForDate(periods, launchDate) : null;
+    return bankCreditMinutes(comp, competence?.end_date ?? period?.end_date ?? launchDate ?? "");
   }
 
   function launchBalance(comp: ReturnType<typeof composeMinutes>, launchDate?: string) {
@@ -251,13 +245,13 @@ export function Launches() {
                     <p className="font-semibold">{names.get(g.employee_id) ?? "—"}</p>
                     <p className="text-xs text-muted-foreground">{formatDateBR(g.date)}</p>
                     <div className="mt-2 flex flex-wrap gap-2 text-xs">
-                      {g.credits.map(c => <span key={c.id} className="rounded-full bg-primary/10 px-2 py-1 text-primary">{CREDIT_TYPES[c.launch_type]?.label ?? c.launch_type}: {minutesToHours(c.minutes)}</span>)}
+                      {reconcilePdfCredits(g.credits).map(c => <span key={c.id} className="rounded-full bg-primary/10 px-2 py-1 text-primary">{CREDIT_TYPES[c.launch_type]?.label ?? c.launch_type}: {minutesToHours(c.minutes)}</span>)}
                       {comp.debit > 0 && <span className="rounded-full bg-destructive/10 px-2 py-1 text-destructive">Débito: {minutesToHours(comp.debit)}</span>}
                     </div>
                   </div>
                   <div className="text-right text-sm">
                     <p className="text-xs text-muted-foreground">Crédito {minutesToHours(launchCreditTotal(comp, g.date))} · Débito {minutesToHours(comp.debit)}</p>
-                    <p className={`text-lg font-bold ${balanceOf(comp) < 0 ? "text-destructive" : "text-primary"}`}>Saldo {minutesToHours(launchBalance(comp, g.date), true)}</p>
+                    <p className={`text-lg font-bold ${launchBalance(comp, g.date) < 0 ? "text-destructive" : "text-primary"}`}>Saldo {minutesToHours(launchBalance(comp, g.date), true)}</p>
                   </div>
                   <div className="flex gap-2">
                     <button data-role-sensitive className={btnOutline} disabled={saving} onClick={() => openEdit(g)}><Pencil className="h-3.5 w-3.5" /> Editar</button>

@@ -8,6 +8,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 
 import { ScreenBrand } from "@/components/screen-brand";
 import { periodRangeLabel } from "@/lib/dp-model";
+import { reconcilePdfCredits } from "@/lib/overtime-composition";
 import { dailyMinutesForPeriod } from "@/lib/period-schedule";
 type Employee = { id: string; full_name: string; company_id?: string | null; status?: string | null };
 type Period = { id: string; reference_year: number; reference_month: number; start_date: string; end_date: string; weekly_minutes?: number | null };
@@ -188,6 +189,12 @@ export function Comparativos() {
         .filter(period => period.end_date > historicalCutoff)
         .sort((a, b) => a.start_date.localeCompare(b.start_date));
       const selectedRanges = periodsSelected.map(p => ({ start: p.start_date, end: p.end_date }));
+      const earliest = periodsSelected.reduce((date, period) => period.start_date < date ? period.start_date : date, "9999-12-31");
+      const latest = periodsSelected.reduce((date, period) => period.end_date > date ? period.end_date : date, "0001-01-01");
+      const periodFilter = (dateColumn: string) =>
+        `period_id.in.(${periodIds.join(",")}),and(period_id.is.null,${dateColumn}.gte.${earliest},${dateColumn}.lte.${latest})`;
+      const resolvePeriodId = (periodId: string | null, date: string) =>
+        periodId ?? periodsSelected.find(period => period.start_date <= date && date <= period.end_date)?.id;
       const currentRanges = currentPeriods.map(p => ({ start: p.start_date, end: p.end_date }));
       const fetchAll = async (build: (from: number, to: number) => any) => {
         const rows: any[] = [];
@@ -204,11 +211,11 @@ export function Comparativos() {
         .select("id,employee_id,period_id,absence_quantity,certificate_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes")
         .in("employee_id", employeeIds).in("period_id", periodIds).order("id").range(from, to);
       const overtimeQuery = (from: number, to: number) => db.from("overtime_records")
-        .select("id,employee_id,minutes,launch_type,period_id,reference_date")
-        .in("employee_id", employeeIds).in("period_id", periodIds).order("id").range(from, to);
+        .select("id,employee_id,minutes,launch_type,period_id,reference_date,launch_group_id,notes")
+        .in("employee_id", employeeIds).or(periodFilter("reference_date")).order("id").range(from, to);
       const debitQuery = (from: number, to: number) => db.from("bank_hours")
         .select("id,employee_id,minutes,kind,period_id,entry_date")
-        .in("employee_id", employeeIds).in("period_id", periodIds).eq("kind", "debito").order("id").range(from, to);
+        .in("employee_id", employeeIds).or(periodFilter("entry_date")).eq("kind", "debito").order("id").range(from, to);
       const absenceQuery = (from: number, to: number) => db.from("occurrences")
         .select("id,employee_id,period_id,quantity,occurrence_date,end_date,occurrence_types!inner(code)")
         .in("employee_id", employeeIds).in("occurrence_types.code", ABSENCE_CODES).order("id").range(from, to);
@@ -273,10 +280,12 @@ export function Comparativos() {
 
       // Operational launches fill only periods without a historical BASE row or
       // a manual closing override, so a launch cannot be counted twice.
-      for (const row of overtime) {
+      for (const row of reconcilePdfCredits(overtime)) {
         const t = next[row.employee_id];
         if (!t) continue;
-        const key = keyFor(String(row.employee_id), String(row.period_id));
+        const periodId = resolvePeriodId(row.period_id, row.reference_date);
+        if (!periodId) continue;
+        const key = keyFor(String(row.employee_id), periodId);
         if (historicalKeys.has(key) || overridesByKey.has(key)) continue;
         const type = String(row.launch_type || "").toUpperCase();
         const minutes = Math.abs(Number(row.minutes) || 0);
@@ -290,7 +299,9 @@ export function Comparativos() {
       for (const row of debits) {
         const total = next[row.employee_id];
         if (!total) continue;
-        const key = keyFor(String(row.employee_id), String(row.period_id));
+        const periodId = resolvePeriodId(row.period_id, row.entry_date);
+        if (!periodId) continue;
+        const key = keyFor(String(row.employee_id), periodId);
         if (historicalKeys.has(key) || overridesByKey.has(key)) continue;
         total.debitos += Math.abs(Number(row.minutes) || 0);
       }

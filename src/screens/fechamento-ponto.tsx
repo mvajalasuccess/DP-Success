@@ -1,7 +1,9 @@
 import { ArrowLeft, CalendarDays, CheckCircle2, LockKeyhole, Plus, Trash2, Pencil, Save, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { composeMinutes } from "@/lib/dp-model";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/api/paginated-rows";
 import { countWorkingWeekdays } from "@/lib/feriados";
 import { dailyMinutesForPeriod, defaultWeeklyMinutes, overtimeDivisorForPeriod, spansScheduleTransition, standardPeriodRange, todayInSaoPaulo } from "@/lib/period-schedule";
 import { CompanyFilter } from "@/components/company-filter";
@@ -235,9 +237,9 @@ export function PointClosing() {
       supabase.from("time_records")
         .select("employee_id,period_id,expected_minutes,worked_minutes")
         .eq("period_id", p.id),
-      supabase.from("overtime_records")
-        .select("employee_id,period_id,minutes,launch_type")
-        .eq("period_id", p.id),
+      fetchAllRows((from, to) => supabase.from("overtime_records")
+        .select("employee_id,period_id,minutes,launch_type,launch_group_id,reference_date,notes")
+        .or(`period_id.eq.${p.id},and(period_id.is.null,reference_date.gte.${p.start_date},reference_date.lte.${p.end_date})`).order("id").range(from, to)),
       supabase.from("occurrences")
         .select("employee_id,period_id,quantity,unit,occurrence_types(code)")
         .eq("period_id", p.id),
@@ -341,11 +343,6 @@ export function PointClosing() {
       let declarationMinutes = 0;
       let allowanceMinutes = 0;
       let debitMinutes = 0;
-      let he60 = 0;
-      let he60Night = 0;
-      let he100 = 0;
-      let he20 = 0;
-      let interjornada = 0;
 
       for (const row of occurrenceByEmployee.get(String(id)) ?? []) {
         if (row.employee_id !== id) continue;
@@ -389,16 +386,7 @@ export function PointClosing() {
         if (row.employee_id === id) debitMinutes += Math.abs(Number(row.minutes || 0));
       }
 
-      for (const row of overtimeByEmployee.get(String(id)) ?? []) {
-        if (row.employee_id !== id) continue;
-        const minutes = Math.abs(Number(row.minutes || 0));
-        const type = String(row.launch_type ?? "").toUpperCase();
-        if (type === "HE_60") he60 += minutes;
-        else if (type === "HE_60_NOTURNO") he60Night += minutes;
-        else if (type === "HE_100" || type === "HE_100_NOTURNO") he100 += minutes;
-        else if (type === "ADICIONAL_NOTURNO") he20 += minutes;
-        else if (type === "INTERJORNADA_50") interjornada += minutes;
-      }
+      const overtime = composeMinutes(overtimeByEmployee.get(String(id)) ?? [], []);
 
       // Abonos refletem as ocorrências folga_abonada/abono.
       // Atestados e declarações permanecem em colunas próprias.
@@ -423,33 +411,11 @@ export function PointClosing() {
         declaration_minutes: declarationMinutes,
         allowance_minutes: allowanceTotal,
         debit_minutes: debitMinutes,
-        he_60_minutes: he60,
-        he_60_night_minutes: he60Night,
-        he_100_minutes: he100,
-        he_20_minutes: he20,
-        interjornada_minutes: interjornada,
-      };
-    });
-
-    // Recalcula os campos derivados de cada funcionário a partir dos lançamentos atuais.
-    const syncedRows = rows.map((row: any) => {
-      const liveOvertime = overtimeByEmployee.get(String(row.employee_id)) ?? [];
-      const liveDebits = debitByEmployee.get(String(row.employee_id)) ?? [];
-      const he60 = liveOvertime.reduce((sum: number, item: any) => String(item.launch_type ?? "").toUpperCase() === "HE_60" ? sum + Math.abs(Number(item.minutes || 0)) : sum, 0);
-      const he60Night = liveOvertime.reduce((sum: number, item: any) => String(item.launch_type ?? "").toUpperCase() === "HE_60_NOTURNO" ? sum + Math.abs(Number(item.minutes || 0)) : sum, 0);
-      const he100 = liveOvertime.reduce((sum: number, item: any) => ["HE_100", "HE_100_NOTURNO"].includes(String(item.launch_type ?? "").toUpperCase()) ? sum + Math.abs(Number(item.minutes || 0)) : sum, 0);
-      const he20 = liveOvertime.reduce((sum: number, item: any) => String(item.launch_type ?? "").toUpperCase() === "ADICIONAL_NOTURNO" ? sum + Math.abs(Number(item.minutes || 0)) : sum, 0);
-      const interjornada = liveOvertime.reduce((sum: number, item: any) => String(item.launch_type ?? "").toUpperCase() === "INTERJORNADA_50" ? sum + Math.abs(Number(item.minutes || 0)) : sum, 0);
-      const debit = liveDebits.reduce((sum: number, item: any) => sum + Math.abs(Number(item.minutes || 0)), 0);
-      return {
-        ...row,
-        debit_minutes: debit,
-        he_60_minutes: he60,
-        he_60_night_minutes: he60Night,
-        he_100_minutes: he100,
-        he_20_minutes: he20,
-        interjornada_minutes: interjornada,
-        has_manual_override: false,
+        he_60_minutes: overtime.HE_60,
+        he_60_night_minutes: overtime.HE_60_NOTURNO,
+        he_100_minutes: overtime.HE_100 + overtime.HE_100_NOTURNO,
+        he_20_minutes: overtime.ADICIONAL_NOTURNO,
+        interjornada_minutes: overtime.INTERJORNADA_50,
       };
     });
 
@@ -458,7 +424,7 @@ export function PointClosing() {
     // os lançamentos operacionais dessa pessoa/competência. Sem esta etapa, o
     // Fechamento gravava o ajuste, mas voltava a mostrar os dados operacionais
     // após atualizar a página. A BASE e as tabelas de origem não são alteradas.
-    const rowsWithOverrides = syncedRows.map((row: any) => {
+    const rowsWithOverrides = rows.map((row: any) => {
       const override = overrideByEmployee.get(String(row.employee_id));
       if (!override) return row;
       return {

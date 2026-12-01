@@ -34,7 +34,8 @@ const PontoAvulso = lazy(() => import("@/screens/ponto-avulso").then(m => ({ def
 import { absenteeismRate, employeeOverlapsPeriod, formatPercentage, groupBy, HISTORICAL_ATTENDANCE_CUTOFF, summarizeAttendance } from "@/lib/attendance-summary";
 import { fetchAllRows } from "@/lib/api/paginated-rows";
 import { todayInSaoPaulo } from "@/lib/period-schedule";
-import { balancesByEmployees, minutesToHours, periodRangeLabel, type Period } from "@/lib/dp-model";
+import { availableForPayment, balancesByEmployees, closingComposition, composeMinutes, minutesToHours, periodRangeLabel, type Period } from "@/lib/dp-model";
+import { overtimeMinutes } from "@/lib/overtime-composition";
 
 export const Route = createFileRoute("/")({
   head: () => ({ meta: [
@@ -495,9 +496,8 @@ function DashboardHome() {
   const [selectedPeriodId, setSelectedPeriodId] = useState("");
   const [loadingAttendance, setLoadingAttendance] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [metrics, setMetrics] = useState({ periodId: "", expected: 0, allowances: 0, employees: 0, overtime: 0, absenceDays: 0, certificates: 0, absenteeism: 0, turnover: 0, admissions: 0, terminations: 0, bankBalance: 0, period: "Nenhuma competência" });
-  const [departments, setDepartments] = useState<Array<{ name: string; employees: number; minutes: number; contributors: ChartEmployee[] }>>([]);
-  const [positiveBalances, setPositiveBalances] = useState<Array<{ name: string; minutes: number }>>([]);
+  const [metrics, setMetrics] = useState({ periodId: "", expected: 0, allowances: 0, employees: 0, overtime: 0, absenceDays: 0, certificates: 0, absenteeism: 0, turnover: 0, admissions: 0, terminations: 0, bankBalance: 0, payableBalance: 0, period: "Nenhuma competência" });
+  const [departments, setDepartments] = useState<Array<{ name: string; minutes: number; contributors: ChartEmployee[] }>>([]);
   const [individualDebits, setIndividualDebits] = useState<Array<ChartEmployee & { minutes: number }>>([]);
   const [occurrenceHours, setOccurrenceHours] = useState<Array<{ name: string; minutes: number; contributors: ChartEmployee[] }>>([]);
   const [absencePeople, setAbsencePeople] = useState<Array<{ name: string; count: number }>>([]);
@@ -516,7 +516,6 @@ function DashboardHome() {
   useEffect(() => {
     let cancelled = false;
     setLoadingAttendance(true);
-    setPositiveBalances([]);
     setLoadError("");
     void (async () => {
       const { data: sessionData } = await supabase.auth.getSession();
@@ -608,11 +607,14 @@ function DashboardHome() {
         holidayRows,
       ] = competence
         ? await Promise.all([
-            db.from("overtime_records").select("employee_id,minutes,period_id,launch_type").eq("period_id", competence.id),
+            fetchAllRows((from, to) => db.from("overtime_records")
+              .select("employee_id,minutes,period_id,launch_type,reference_date,launch_group_id,notes")
+              .or(`period_id.eq.${competence.id},and(period_id.is.null,reference_date.gte.${competence.start_date},reference_date.lte.${competence.end_date})`)
+              .order("id").range(from, to)),
             fetchAllRows((from, to) => db.from("occurrences").select("employee_id,quantity,unit,occurrence_type_id,occurrence_date,end_date,period_id,occurrence_types(code)").eq("period_id", competence.id).order("id").range(from, to)),
             fetchAttendanceCertificates(competence.start_date, competence.end_date),
             fetchAllRows((from, to) => db.from("time_records").select("employee_id,period_id,expected_minutes,worked_minutes").eq("period_id", competence.id).order("id").range(from, to)),
-            fetchAllRows((from, to) => db.from("bank_hours").select("employee_id,period_id,minutes,kind,adjustment_direction").eq("period_id", competence.id).eq("kind", "debito").order("id").range(from, to)),
+            fetchAllRows((from, to) => db.from("bank_hours").select("employee_id,period_id,minutes,kind,adjustment_direction").or(`period_id.eq.${competence.id},and(period_id.is.null,entry_date.gte.${competence.start_date},entry_date.lte.${competence.end_date})`).eq("kind", "debito").order("id").range(from, to)),
             db.from("work_schedules").select("id,weekly_minutes"),
             fetchAllRows((from, to) => db.from("point_closing_overrides").select("employee_id,period_id,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").eq("period_id", competence.id).order("employee_id").order("period_id").range(from, to)),
             db.from("holidays").select("holiday_date").eq("is_demo", false),
@@ -629,7 +631,7 @@ function DashboardHome() {
           ];
       if (cancelled) return;
       const overrideMissing = overrideRows.error?.code === "PGRST205" || overrideRows.error?.code === "42P01";
-      const attendanceError = [occ, cert, timeRows, bankRows, scheduleRows, holidayRows,
+      const attendanceError = [overtimeRows, occ, cert, timeRows, bankRows, scheduleRows, holidayRows,
         ...(overrideMissing ? [] : [overrideRows])].find(result => result.error)?.error;
       if (attendanceError) throw new Error(attendanceError.message);
       const scheduleMap = new Map<string, number>((scheduleRows.data ?? []).map((s: any) => [String(s.id), Number(s.weekly_minutes || 0)]));
@@ -643,32 +645,16 @@ function DashboardHome() {
         overrides.map((row: any) => [String(row.employee_id), row]),
       );
 
-      // A correção manual substitui os lançamentos de HE da mesma competência.
-      // A interjornada permanece informativa e não entra no total de horas extras.
-      const operationalOvertime = competence
-        ? overtimeData.filter((row: any) =>
-            row.period_id === competence.id &&
-            activeEmployeeIds.has(row.employee_id) &&
-            !overrideByEmployee.has(String(row.employee_id))
-          )
-        : overtimeData.filter((row: any) =>
-            activeEmployeeIds.has(row.employee_id) &&
-            !overrideByEmployee.has(String(row.employee_id))
-          );
-      const overrideOvertime = overrides
-        .filter((row: any) => activeEmployeeIds.has(String(row.employee_id)))
-        .flatMap((row: any) => [
-          { employee_id: row.employee_id, launch_type: "HE_60", minutes: row.he_60_minutes },
-          { employee_id: row.employee_id, launch_type: "HE_60_NOTURNO", minutes: row.he_60_night_minutes },
-          { employee_id: row.employee_id, launch_type: "HE_100", minutes: row.he_100_minutes },
-          { employee_id: row.employee_id, launch_type: "ADICIONAL_NOTURNO", minutes: row.he_20_minutes },
-        ]);
-      const currentOvertime = [...operationalOvertime, ...overrideOvertime]
-        .filter((row: any) => String(row.launch_type ?? "").toUpperCase() !== "INTERJORNADA_50");
-      const overtime = currentOvertime.reduce(
-        (sum: number, row: any) => sum + Math.abs(Number(row.minutes || 0)),
-        0,
-      );
+      const overtimeByEmployee = groupBy(overtimeData, row => String(row.employee_id));
+      const overtimeByPerson = allEmployees.map(employee => {
+        const id = String(employee.id);
+        const override = overrideByEmployee.get(id);
+        const composition = override
+          ? closingComposition(override)
+          : composeMinutes(overtimeByEmployee.get(id) ?? [], []);
+        return { id, minutes: overtimeMinutes(composition) };
+      });
+      const overtime = overtimeByPerson.reduce((sum, row) => sum + row.minutes, 0);
 
       const periodId = competence?.id ?? null;
       const currentOccurrences = occurrences.filter((x: any) => periodId && x.period_id === periodId && activeEmployeeIds.has(x.employee_id));
@@ -738,26 +724,18 @@ function DashboardHome() {
         .sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name, "pt-BR")));
 
       const departmentByEmployee = new Map(
-        employees.map((employee: any) => [String(employee.id), employee.departments?.name || "Sem departamento"]),
+        allEmployees.map(employee => [String(employee.id), employee.departments?.name || "Sem departamento"]),
       );
-      const deptMap = new Map<string, { name: string; employees: number; minutes: number; contributors: ChartEmployee[] }>();
-      employees.forEach((x: any) => {
-        const name = x.departments?.name || "Sem departamento";
-        const d = deptMap.get(name) || { name, employees: 0, minutes: 0, contributors: [] };
-        d.employees++;
-        deptMap.set(name, d);
-      });
-      currentOvertime.forEach((x: any) => {
-        const name = departmentByEmployee.get(String(x.employee_id)) || "Sem departamento";
-        const department = deptMap.get(name);
-        if (!department) return;
-        const minutes = Math.abs(Number(x.minutes || 0));
-        department.minutes += minutes;
-        const id = String(x.employee_id);
-        const employeeName = employeeMap.get(id);
-        if (minutes && employeeName) department.contributors.push({ id, name: employeeName });
-      });
-      setDepartments([...deptMap.values()].sort((a, b) => b.minutes - a.minutes).slice(0, 6));
+      const deptMap = new Map<string, { name: string; minutes: number; contributors: ChartEmployee[] }>();
+      for (const row of overtimeByPerson) {
+        if (!row.minutes) continue;
+        const name = departmentByEmployee.get(row.id) ?? "Sem departamento";
+        const department = deptMap.get(name) ?? { name, minutes: 0, contributors: [] };
+        department.minutes += row.minutes;
+        department.contributors.push({ id: row.id, name: employeeMap.get(row.id) ?? "Funcionário" });
+        deptMap.set(name, department);
+      }
+      setDepartments([...deptMap.values()].sort((a, b) => b.minutes - a.minutes));
       // Renderiza os indicadores principais antes do cálculo mais pesado do Banco de Horas.
       // O saldo detalhado continua sendo carregado em seguida, sem bloquear a primeira pintura.
       const periodLabel = competence ? periodRangeLabel(competence) : "Nenhuma competência";
@@ -781,27 +759,29 @@ function DashboardHome() {
         admissions: allEmployees.filter((e: any) => competence && e.hire_date >= competence.start_date && e.hire_date <= competence.end_date).length,
         terminations: allEmployees.filter((e: any) => competence && e.termination_date && e.termination_date >= competence.start_date && e.termination_date <= competence.end_date).length,
         bankBalance: 0,
+        payableBalance: 0,
         period: periodLabel,
       });
 
       setLoadingAttendance(false);
-      // O saldo positivo detalhado é calculado depois, sem bloquear os cards principais.
-      const targetPeriodId = competence?.id ?? null;
-      const balancesByEmployee = await balancesByEmployees(employees.map(employee => String(employee.id))).catch(error => {
+      if (!competence) return;
+      const balanceEmployeeIds = allEmployees.filter(employee =>
+        (!employee.hire_date || employee.hire_date <= competence.end_date) &&
+        (!employee.termination_date || employee.termination_date >= competence.start_date)
+      ).map(employee => employee.id);
+      const balances = await balancesByEmployees(balanceEmployeeIds).catch(error => {
         console.error("Falha ao carregar o Banco de Horas:", error);
         return null;
       });
-      if (cancelled || !balancesByEmployee) return;
-      const positiveResults = employees.map((employee: any) => {
-        const balances = balancesByEmployee[String(employee.id)] ?? [];
-        const monthly = balances.find((item: any) => item.period.id === targetPeriodId);
-        if (!monthly) return null;
-        const payableMinutes = Number(monthly.dashboardBalance || 0);
-        return payableMinutes > 0 ? { name: employee.full_name, minutes: payableMinutes } : null;
-      });
-      const bankBalance = positiveResults.reduce((sum, item) => sum + (item?.minutes ?? 0), 0);
-      setPositiveBalances(positiveResults.filter((item): item is { name: string; minutes: number } => Boolean(item)).sort((a, b) => b.minutes - a.minutes));
-      setMetrics(current => ({ ...current, bankBalance }));
+      if (cancelled || !balances) return;
+      const bankTotals = balanceEmployeeIds.reduce((sum, id) => {
+        const rows = balances[id] ?? [];
+        return {
+          bankBalance: sum.bankBalance + (rows.find(row => row.period.id === competence.id)?.accumulated ?? 0),
+          payableBalance: sum.payableBalance + availableForPayment(rows, competence.id),
+        };
+      }, { bankBalance: 0, payableBalance: 0 });
+      setMetrics(current => ({ ...current, ...bankTotals }));
     })().catch((error: unknown) => {
       if (cancelled) return;
       setLoadError(error instanceof Error ? error.message : "Não foi possível carregar a competência.");
@@ -943,7 +923,7 @@ function DashboardHome() {
     ["Funcionários ativos", String(metrics.employees), UsersRound, "ativos na competência"],
     ["Absenteísmo", metrics.expected > 0 ? formatPercentage(metrics.absenteeism) : "Sem dados", CalendarX, `${minutesToHours(metrics.allowances)} de abonos`],
     ["Turnover", metrics.turnover.toFixed(1) + "%", TrendingUp, metrics.admissions + " admissões · " + metrics.terminations + " desligamentos"],
-    ["Banco de horas", fmt(metrics.bankBalance), WalletCards, "saldo positivo disponível"],
+    ["Banco de horas", fmt(metrics.bankBalance), WalletCards, `acumulado · ${minutesToHours(metrics.payableBalance)} disponível para pagamento`],
   ] as const;
 
   return (
@@ -1166,7 +1146,7 @@ function DashboardHome() {
             <Card className="flex h-[390px] min-h-0 flex-col p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-primary">Visão rápida</p>
               <h2 className="mt-1 text-xl font-bold">Horas extras por departamento</h2>
-              <p className="mt-1 text-xs text-muted-foreground">Onde estão concentradas as horas extras da competência.</p>
+              <p className="mt-1 text-xs text-muted-foreground">Total de horas extras da competência · {minutesToHours(metrics.overtime)}</p>
               <div className="mt-5 min-h-0 flex-1 space-y-3 overflow-y-auto pr-2">
                 {departments.map(d => {
                   const total = Math.max(metrics.overtime, 1);

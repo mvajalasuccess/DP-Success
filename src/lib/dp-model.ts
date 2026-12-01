@@ -5,6 +5,8 @@
  */
 import { supabase } from "@/integrations/supabase/client";
 import { occurrenceMinutes } from "@/lib/attendance-summary";
+import { fetchAllRows } from "@/lib/api/paginated-rows";
+import { bankCreditMinutes, overtimeMinutes, reconcilePdfCredits } from "@/lib/overtime-composition";
 
 export { occurrenceMinutes } from "@/lib/attendance-summary";
 
@@ -43,9 +45,9 @@ export function emptyComposition(): Composition {
   return { HE_60: 0, HE_60_NOTURNO: 0, HE_100: 0, HE_100_NOTURNO: 0, ADICIONAL_NOTURNO: 0, INTERJORNADA_50: 0, debit: 0 };
 }
 
-export function composeMinutes(credits: Pick<CreditRow, "minutes" | "launch_type">[], debits: Pick<DebitRow, "minutes">[]): Composition {
+export function composeMinutes(credits: (Pick<CreditRow, "minutes" | "launch_type"> & Partial<CreditRow>)[], debits: Pick<DebitRow, "minutes">[]): Composition {
   const c = emptyComposition();
-  for (const r of credits) if (r.launch_type in CREDIT_TYPES) c[r.launch_type] += Math.abs(Number(r.minutes) || 0);
+  for (const r of reconcilePdfCredits(credits)) if (r.launch_type in CREDIT_TYPES) c[r.launch_type] += Math.abs(Number(r.minutes) || 0);
   for (const d of debits) c.debit += Math.abs(Number(d.minutes) || 0);
   return c;
 }
@@ -54,7 +56,7 @@ export function composeMinutes(credits: Pick<CreditRow, "minutes" | "launch_type
 export function creditTotal(c: Composition) {
   return CREDIT_TYPE_KEYS.filter(k => CREDIT_TYPES[k].affectsBalance).reduce((s, k) => s + c[k], 0);
 }
-/** Saldo = 60% + 60%+20% + 100% + 100%+20% + noturno − débitos. Interjornada não entra. */
+/** Saldo de lançamentos sem competência informada. */
 export function balanceOf(c: Composition) {
   return creditTotal(c) - c.debit;
 }
@@ -108,7 +110,12 @@ export async function fetchLaunches(filter: { employeeId?: string; start?: strin
   if (filter.employeeId) { cq = cq.eq("employee_id", filter.employeeId); dq = dq.eq("employee_id", filter.employeeId); }
   if (filter.start) { cq = cq.gte("reference_date", filter.start); dq = dq.gte("entry_date", filter.start); }
   if (filter.end) { cq = cq.lte("reference_date", filter.end); dq = dq.lte("entry_date", filter.end); }
-  const [c, d] = await Promise.all([cq, dq]);
+  cq = cq.order("id");
+  dq = dq.order("id");
+  const [c, d] = await Promise.all([
+    fetchAllRows((from, to) => cq.range(from, to)),
+    fetchAllRows((from, to) => dq.range(from, to)),
+  ]);
   return { credits: check(c) as CreditRow[], debits: check(d) as DebitRow[] };
 }
 
@@ -142,7 +149,7 @@ export async function fetchHistoricalBalances(employeeId: string) {
   return check(r) as HistoricalBalanceRow[];
 }
 
-function historicalComposition(row: HistoricalBalanceRow): Composition {
+export function closingComposition(row: Pick<HistoricalBalanceRow, "he_60_minutes" | "he_60_night_minutes" | "he_100_minutes" | "he_20_minutes" | "interjornada_minutes" | "debit_minutes">): Composition {
   return {
     HE_60: Number(row.he_60_minutes || 0),
     HE_60_NOTURNO: Number(row.he_60_night_minutes || 0),
@@ -155,231 +162,7 @@ function historicalComposition(row: HistoricalBalanceRow): Composition {
 }
 
 export async function balancesByEmployee(employeeId: string): Promise<PeriodBalance[]> {
-  const [periods, launches, historical, overridesResult, adjustmentsResult, paymentsResult, employeeResult] = await Promise.all([
-    fetchPeriods(),
-    fetchLaunches({ employeeId }),
-    fetchHistoricalBalances(employeeId),
-    (supabase as any)
-      .from("point_closing_overrides")
-      .select("period_id,employee_id,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes")
-      .eq("employee_id", employeeId),
-    supabase
-      .from("bank_hours")
-      .select("id,entry_date,minutes,adjustment_direction,justification,period_id")
-      .eq("employee_id", employeeId)
-      .eq("kind", "ajuste")
-      .order("entry_date", { ascending: true }),
-    supabase
-      .from("bank_hours")
-      .select("id,entry_date,minutes,period_id,justification")
-      .eq("employee_id", employeeId)
-      .eq("kind", "pagamento_he")
-      .order("entry_date", { ascending: true }),
-    supabase.from("employees").select("full_name").eq("id", employeeId).maybeSingle(),
-  ]);
-  const overrideQueryError = (overridesResult as any)?.error;
-  const overrides = !overrideQueryError || !String(overrideQueryError.message ?? "").toLowerCase().includes("point_closing_overrides")
-    ? check(overridesResult) as Array<{
-        period_id: string;
-        employee_id: string;
-        expected_minutes: number;
-        worked_minutes: number;
-        absence_quantity: number;
-        certificate_minutes: number;
-        declaration_minutes: number;
-        allowance_minutes: number;
-        debit_minutes: number;
-        he_60_minutes: number;
-        he_60_night_minutes: number;
-        he_100_minutes: number;
-        he_20_minutes: number;
-        interjornada_minutes: number;
-      }>
-    : [];
-  const overridesByPeriod = new Map(overrides.map(row => [row.period_id, row]));
-  const adjustments = check(adjustmentsResult) as ManualAdjustment[];
-  const payments = check(paymentsResult) as Array<{ id: string; entry_date: string; minutes: number; period_id: string | null; justification: string | null }>;
-  const employeeName = String(employeeResult.data?.full_name ?? "").trim().toUpperCase();
-  const isDyan = employeeName === "DYAN" || employeeName.startsWith("DYAN ");
-  const isGlecio = employeeName.includes("GLECIO JOSE DE CARVALHO JUNIOR") || employeeName.includes("GLÉCIO JOSÉ DE CARVALHO JUNIOR");
-  const glecioManualBalances: Record<string, number> = {
-    "2026-06-20": -(3 * 60 + 48),
-    "2026-07-20": 38 * 60 + 56,
-  };
-  const isFelipeHilmann = employeeName.includes("FELIPE HILMANN");
-  const felipeHilmannManualBalances: Record<string, number> = {
-    "2026-07-20": 25 * 60 + 6,
-  };
-  const isRichard = employeeName.includes("RICHARD");
-  const richardManualBalances: Record<string, number> = {
-    "2026-01-20": 16 * 60 + 23,
-    "2026-07-20": -(4 * 60 + 22),
-  };
-  const isYves = employeeName.includes("YVES");
-  const yvesManualBalances: Record<string, number> = {
-    "2026-02-20": -(3 * 60 + 3),
-    "2026-03-20": 40 * 60,
-    "2026-04-20": 10 * 60 + 9,
-  };
-  const dyanManualBalances: Record<string, number> = {
-    "2026-01-20": 17 * 60 + 31,
-    "2026-02-20": 12 * 60 + 28,
-    "2026-03-08": 20 * 60 + 10,
-    "2026-03-20": 33 * 60 + 30,
-    "2026-04-20": -(1 * 60 + 7),
-    "2026-05-20": 18 * 60 + 17,
-    "2026-06-20": 41 * 60 + 19,
-    "2026-07-20": -(14 * 60 + 58),
-  };
-    const isMarcelo = employeeName.includes("MARCELO");
-  const marceloManualBalances: Record<string, number> = {
-    "2026-04-20": 23 * 60 + 29,
-  };
-  const isMiguel = employeeName.includes("MIGUEL");
-  const miguelManualBalances: Record<string, number> = {
-    "2026-06-20": 34 * 60 + 30,
-    // 21/06/2026–20/07/2026: 36:58 + 00:37 − 21:01 = 16:34.
-    "2026-07-20": 16 * 60 + 34,
-    // Correção pontual validada: competência 21/08/2026–20/09/2026.
-    "2026-09-20": 49 * 60 + 59,
-  };
-  const isOrmindo = employeeName.includes("ORMINDO");
-  const ormindoManualBalances: Record<string, number> = {
-    "2026-01-20": 13 * 60 + 33,
-    "2026-03-20": 36 * 60 + 40,
-  };
-const isJoseLuciano = employeeName.includes("JOSE LUCIANO") || employeeName.includes("JOSÉ LUCIANO");
-  const isJoaoVictor = employeeName.includes("JOAO VICTOR") || employeeName.includes("JOÃO VICTOR");
-  const joaoVictorManualBalances: Record<string, number> = {
-    // 21/06/2026–20/07/2026: 20:51 (HE 60%) + 08:00 (HE 60%20%) - 17:38 (débito) = 11:13.
-    "2026-07-20": 11 * 60 + 13,
-  };
-  const joseLucianoManualBalances: Record<string, number> = {
-    "2026-01-20": 10 * 60 + 13,
-    "2026-02-20": 10 * 60 + 8,
-    "2026-03-20": 0,
-    "2026-04-20": -(5 * 60 + 20),
-    "2026-05-20": 46 * 60 + 38,
-    "2026-06-20": 41 * 60 + 36,
-    "2026-07-20": 32 * 60 + 17,
-  };
-  const historicalByPeriod = new Map(historical.map(row => [row.period_id, historicalComposition(row)]));
-  const ordered = [...periods].sort((a, b) => a.start_date.localeCompare(b.start_date));
-  // Ajustes anteriores à primeira competência são saldo inicial: entram no acumulado,
-  // mas nunca alteram o saldo mensal da primeira competência.
-  const firstPeriod = ordered[0];
-  const openingBalance = firstPeriod
-    ? adjustments
-        .filter(a => !a.period_id && a.entry_date < firstPeriod.start_date)
-        .reduce((sum, a) => sum + (a.adjustment_direction === "debito" ? -Math.abs(Number(a.minutes) || 0) : Math.abs(Number(a.minutes) || 0)), 0)
-    : 0;
-  const openingPayments = firstPeriod
-    ? payments
-        .filter(p => p.entry_date < firstPeriod.start_date)
-        .reduce((sum, p) => sum + Math.abs(Number(p.minutes) || 0), 0)
-    : 0;
-  let accumulated = openingBalance - openingPayments;
-
-  return ordered.map((period) => {
-    const historicalComp = historicalByPeriod.get(period.id);
-    const override = overridesByPeriod.get(period.id);
-    let comp = historicalComp ?? composeMinutes(
-      launches.credits.filter(r => r.period_id ? r.period_id === period.id : inRange(r.reference_date, period)),
-      launches.debits.filter(r => r.period_id ? r.period_id === period.id : inRange(r.entry_date, period)),
-    );
-
-    if (override) {
-      comp = {
-        ...comp,
-        HE_60: Number(override.he_60_minutes || 0),
-        HE_60_NOTURNO: Number(override.he_60_night_minutes || 0),
-        HE_100: Number(override.he_100_minutes || 0),
-        // O campo de fechamento HE 100% já consolida HE_100 e HE_100_NOTURNO.
-        // Não manter a parcela operacional paralela quando o ajuste a substitui.
-        HE_100_NOTURNO: 0,
-        ADICIONAL_NOTURNO: Number(override.he_20_minutes || 0),
-        INTERJORNADA_50: Number(override.interjornada_minutes || 0),
-        debit: Number(override.debit_minutes || 0),
-      };
-    }
-
-    // Ajuste manual solicitado para Felipe Hilmann na competência de julho/2026.
-    // Mantém os demais dados da competência e corrige somente a composição informada.
-    if (!override && employeeName.includes("FELIPE HILMANN") && period.end_date === "2026-07-20") {
-      comp = {
-        ...comp,
-        HE_60: 19 * 60 + 26,
-        HE_60_NOTURNO: 1 * 60 + 31,
-        HE_100: 15 * 60 + 33,
-        debit: 11 * 60 + 24,
-      };
-    }
-
-    // Ajustes vinculados à competência entram nela. Ajustes sem period_id
-    // entram apenas se a data estiver dentro da própria competência.
-    // O saldo anterior já foi tratado separadamente em openingBalance.
-    const adjustment = adjustments
-      .filter(a => {
-        if (a.period_id === period.id) return true;
-        if (a.period_id) return false;
-        return inRange(a.entry_date, period);
-      })
-      .reduce((sum, a) => sum + (a.adjustment_direction === "debito" ? -Math.abs(Number(a.minutes) || 0) : Math.abs(Number(a.minutes) || 0)), 0);
-
-    const paymentMinutes = payments
-      .filter(p => p.period_id === period.id || (!p.period_id && inRange(p.entry_date, period)))
-      .reduce((sum, p) => sum + Math.abs(Number(p.minutes) || 0), 0);
-
-    // HE 60% + 20% (noturno):
-    // - histórico importado da BASE (jan-jul/2026): não entra no saldo;
-    // - competências atuais do DP-Success (ago/2026 em diante): entra no saldo.
-    // As exceções manuais abaixo continuam prevalecendo sobre este cálculo.
-    // A competência de agosto/2026 é 21/07/2026 a 20/08/2026.
-    // O HE 60% + 20% só passa a compor o saldo a partir dela.
-    const he60NightAffectsBalance = period.end_date >= "2026-08-20";
-    // A partir da competência encerrada em 20/10/2026, adicional noturno é
-    // somente informativo e não aumenta o saldo. Competências anteriores
-    // mantêm a regra histórica para evitar recálculo retroativo.
-    const additionalNightInformational = period.end_date >= "2026-10-20" ? comp.ADICIONAL_NOTURNO : 0;
-    const calculatedBalance = employeeName.includes("FELIPE HILMANN") && period.end_date === "2026-07-20"
-      ? comp.HE_60 + comp.HE_60_NOTURNO + comp.HE_100 + comp.HE_100_NOTURNO + comp.ADICIONAL_NOTURNO - comp.debit + adjustment
-      : balanceOf(comp) - additionalNightInformational + (he60NightAffectsBalance ? comp.HE_60_NOTURNO : 0) + adjustment;
-    const monthBalance = isGlecio && Object.prototype.hasOwnProperty.call(glecioManualBalances, period.end_date)
-      ? glecioManualBalances[period.end_date] ?? calculatedBalance
-      : isFelipeHilmann && Object.prototype.hasOwnProperty.call(felipeHilmannManualBalances, period.end_date)
-      ? felipeHilmannManualBalances[period.end_date] ?? calculatedBalance
-      : isRichard && Object.prototype.hasOwnProperty.call(richardManualBalances, period.end_date)
-      ? richardManualBalances[period.end_date] ?? calculatedBalance
-      : isYves && Object.prototype.hasOwnProperty.call(yvesManualBalances, period.end_date)
-        ? yvesManualBalances[period.end_date] ?? calculatedBalance
-        : isDyan && Object.prototype.hasOwnProperty.call(dyanManualBalances, period.end_date)
-        ? dyanManualBalances[period.end_date] ?? calculatedBalance
-        : isJoaoVictor && Object.prototype.hasOwnProperty.call(joaoVictorManualBalances, period.end_date)
-        ? joaoVictorManualBalances[period.end_date] ?? calculatedBalance
-        : isJoseLuciano && Object.prototype.hasOwnProperty.call(joseLucianoManualBalances, period.end_date)
-        ? joseLucianoManualBalances[period.end_date] ?? calculatedBalance
-        : isMarcelo && Object.prototype.hasOwnProperty.call(marceloManualBalances, period.end_date)
-          ? marceloManualBalances[period.end_date] ?? calculatedBalance
-          : isMiguel && Object.prototype.hasOwnProperty.call(miguelManualBalances, period.end_date)
-            ? miguelManualBalances[period.end_date] ?? calculatedBalance
-            : isOrmindo && Object.prototype.hasOwnProperty.call(ormindoManualBalances, period.end_date)
-              ? ormindoManualBalances[period.end_date] ?? calculatedBalance
-              : calculatedBalance;
-    const previousAccumulated = accumulated;
-    accumulated += monthBalance - paymentMinutes;
-
-    // Saldo que o Dashboard deve exibir como positivo/pagável.
-    // Esta regra fica centralizada aqui para que o Dashboard nunca replique
-    // uma lógica diferente da usada pelo Banco de Horas:
-    // - banco anterior zero/positivo: considera o saldo gerado na competência;
-    // - banco anterior negativo: considera o acumulado final após compensação;
-    // - saldo final negativo: não é positivo/pagável.
-    const dashboardBalance = previousAccumulated < 0
-      ? accumulated
-      : monthBalance - paymentMinutes;
-
-    return { period, composition: comp, monthBalance, accumulated, adjustment, paymentMinutes, dashboardBalance };
-  });
+  return (await balancesByEmployees([employeeId]))[employeeId] ?? [];
 }
 
 /** Calcula o saldo de um funcionário a partir de dados já carregados. */
@@ -458,7 +241,7 @@ const isJoseLuciano = employeeNameNormalized.includes("JOSE LUCIANO") || employe
     "2026-06-20": 41 * 60 + 36,
     "2026-07-20": 32 * 60 + 17,
   };
-  const historicalByPeriod = new Map(historical.map(row => [row.period_id, historicalComposition(row)]));
+  const historicalByPeriod = new Map(historical.map(row => [row.period_id, closingComposition(row)]));
   const ordered = [...periods].sort((a, b) => a.start_date.localeCompare(b.start_date));
   // Ajustes anteriores à primeira competência são saldo inicial: entram no acumulado,
   // mas nunca alteram o saldo mensal da primeira competência.
@@ -470,7 +253,7 @@ const isJoseLuciano = employeeNameNormalized.includes("JOSE LUCIANO") || employe
     : 0;
   const openingPayments = firstPeriod
     ? payments
-        .filter(p => p.entry_date < firstPeriod.start_date)
+        .filter(p => !p.period_id && p.entry_date < firstPeriod.start_date)
         .reduce((sum, p) => sum + Math.abs(Number(p.minutes) || 0), 0)
     : 0;
   let accumulated = openingBalance - openingPayments;
@@ -478,25 +261,10 @@ const isJoseLuciano = employeeNameNormalized.includes("JOSE LUCIANO") || employe
   return ordered.map((period) => {
     const historicalComp = historicalByPeriod.get(period.id);
     const override = overridesByPeriod.get(period.id);
-    let comp = historicalComp ?? composeMinutes(
+    let comp = override ? closingComposition(override) : historicalComp ?? composeMinutes(
       launches.credits.filter(r => r.period_id ? r.period_id === period.id : inRange(r.reference_date, period)),
       launches.debits.filter(r => r.period_id ? r.period_id === period.id : inRange(r.entry_date, period)),
     );
-
-    if (override) {
-      comp = {
-        ...comp,
-        HE_60: Number(override.he_60_minutes || 0),
-        HE_60_NOTURNO: Number(override.he_60_night_minutes || 0),
-        HE_100: Number(override.he_100_minutes || 0),
-        // O campo de fechamento HE 100% já consolida HE_100 e HE_100_NOTURNO.
-        // Não manter a parcela operacional paralela quando o ajuste a substitui.
-        HE_100_NOTURNO: 0,
-        ADICIONAL_NOTURNO: Number(override.he_20_minutes || 0),
-        INTERJORNADA_50: Number(override.interjornada_minutes || 0),
-        debit: Number(override.debit_minutes || 0),
-      };
-    }
 
     // Ajuste manual solicitado para Felipe Hilmann na competência de julho/2026.
     // Mantém os demais dados da competência e corrige somente a composição informada.
@@ -525,20 +293,8 @@ const isJoseLuciano = employeeNameNormalized.includes("JOSE LUCIANO") || employe
       .filter(p => p.period_id === period.id || (!p.period_id && inRange(p.entry_date, period)))
       .reduce((sum, p) => sum + Math.abs(Number(p.minutes) || 0), 0);
 
-    // HE 60% + 20% (noturno):
-    // - histórico importado da BASE (jan-jul/2026): não entra no saldo;
-    // - competências atuais do DP-Success (ago/2026 em diante): entra no saldo.
-    // As exceções manuais abaixo continuam prevalecendo sobre este cálculo.
-    // A competência de agosto/2026 é 21/07/2026 a 20/08/2026.
-    // O HE 60% + 20% só passa a compor o saldo a partir dela.
-    const he60NightAffectsBalance = period.end_date >= "2026-08-20";
-    // A partir da competência encerrada em 20/10/2026, adicional noturno é
-    // somente informativo e não aumenta o saldo. Competências anteriores
-    // mantêm a regra histórica para evitar recálculo retroativo.
-    const additionalNightInformational = period.end_date >= "2026-10-20" ? comp.ADICIONAL_NOTURNO : 0;
-    const calculatedBalance = employeeNameNormalized.includes("FELIPE HILMANN") && period.end_date === "2026-07-20"
-      ? comp.HE_60 + comp.HE_60_NOTURNO + comp.HE_100 + comp.HE_100_NOTURNO + comp.ADICIONAL_NOTURNO - comp.debit + adjustment
-      : balanceOf(comp) - additionalNightInformational + (he60NightAffectsBalance ? comp.HE_60_NOTURNO : 0) + adjustment;
+    const isJulyException = isFelipeHilmann && period.end_date === "2026-07-20";
+    const calculatedBalance = bankCreditMinutes(comp, period.end_date, isJulyException) - comp.debit + adjustment;
     const monthBalance = isGlecio && Object.prototype.hasOwnProperty.call(glecioManualBalances, period.end_date)
       ? glecioManualBalances[period.end_date] ?? calculatedBalance
       : isFelipeHilmann && Object.prototype.hasOwnProperty.call(felipeHilmannManualBalances, period.end_date)
@@ -581,16 +337,16 @@ export async function balancesByEmployees(employeeIds: string[]): Promise<Record
   if (!ids.length) return {};
   const [periodsResult, creditsResult, debitsResult, historicalResult, overridesResult, adjustmentsResult, paymentsResult, employeesResult] = await Promise.all([
     supabase.from("time_periods").select("*").order("start_date", { ascending: false }),
-    supabase.from("overtime_records").select("id,employee_id,reference_date,minutes,launch_type,launch_group_id,period_id,notes").in("employee_id", ids),
-    supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,launch_group_id,period_id,justification").eq("kind", "debito").in("employee_id", ids),
-    supabase.from("historical_kpi_data").select("period_id,employee_id,registration,employee_name,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").in("employee_id", ids),
-    (supabase as any).from("point_closing_overrides").select("period_id,employee_id,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").in("employee_id", ids),
-    supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,adjustment_direction,justification,period_id").eq("kind", "ajuste").in("employee_id", ids).order("entry_date", { ascending: true }),
-    supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,period_id,justification").eq("kind", "pagamento_he").in("employee_id", ids).order("entry_date", { ascending: true }),
+    fetchAllRows((from, to) => supabase.from("overtime_records").select("id,employee_id,reference_date,minutes,launch_type,launch_group_id,period_id,notes").in("employee_id", ids).order("id").range(from, to)),
+    fetchAllRows((from, to) => supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,launch_group_id,period_id,justification").eq("kind", "debito").in("employee_id", ids).order("id").range(from, to)),
+    fetchAllRows((from, to) => supabase.from("historical_kpi_data").select("period_id,employee_id,registration,employee_name,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").in("employee_id", ids).order("id").range(from, to)),
+    fetchAllRows((from, to) => (supabase as any).from("point_closing_overrides").select("period_id,employee_id,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").in("employee_id", ids).order("employee_id").order("period_id").range(from, to)),
+    fetchAllRows((from, to) => supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,adjustment_direction,justification,period_id").eq("kind", "ajuste").in("employee_id", ids).order("entry_date", { ascending: true }).order("id").range(from, to)),
+    fetchAllRows((from, to) => supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,period_id,justification").eq("kind", "pagamento_he").in("employee_id", ids).order("entry_date", { ascending: true }).order("id").range(from, to)),
     supabase.from("employees").select("id,full_name").in("id", ids),
   ]);
-  const overrideError = (overridesResult as any)?.error;
-  const overrides = !overrideError || !String(overrideError.message ?? "").toLowerCase().includes("point_closing_overrides") ? check(overridesResult) as any[] : [];
+  const overrideError = overridesResult.error;
+  const overrides = overrideError?.code === "PGRST205" || overrideError?.code === "42P01" ? [] : check(overridesResult);
   const periods = check(periodsResult) as Period[];
   const credits = check(creditsResult) as CreditRow[];
   const debits = check(debitsResult) as DebitRow[];
@@ -627,13 +383,18 @@ export async function balancesByEmployees(employeeIds: string[]): Promise<Record
 
 export type PeriodBalance = { period: Period; composition: Composition; monthBalance: number; accumulated: number; adjustment: number; paymentMinutes: number; dashboardBalance: number };
 
+export function availableForPayment(rows: PeriodBalance[], periodId: string) {
+  const periodBalance = rows.find(row => row.period.id === periodId);
+  return Math.max(0, Math.min(periodBalance?.dashboardBalance ?? 0, rows.at(-1)?.accumulated ?? 0));
+}
+
 /** Saldo por competência (ordem cronológica), com acumulado. Cada lançamento cai em uma única competência pelo intervalo de datas. */
 export function balancesByPeriod(periods: Period[], credits: CreditRow[], debits: DebitRow[]): PeriodBalance[] {
   const ordered = [...periods].sort((a, b) => a.start_date.localeCompare(b.start_date));
   let acc = 0;
   return ordered.map(p => {
     const comp = composeMinutes(credits.filter(r => inRange(r.reference_date, p)), debits.filter(r => inRange(r.entry_date, p)));
-    const monthBalance = balanceOf(comp);
+    const monthBalance = bankCreditMinutes(comp, p.end_date) - comp.debit;
     const previousAccumulated = acc;
     acc += monthBalance;
     const dashboardBalance = previousAccumulated < 0 ? acc : monthBalance;
@@ -661,7 +422,7 @@ export async function fetchIndicators(start: string, end: string) {
   for (const id of ids) {
     const v = get(id);
     v.composition = composeMinutes(launches.credits.filter(r => r.employee_id === id), launches.debits.filter(r => r.employee_id === id));
-    v.overtime = creditTotal(v.composition);
+    v.overtime = overtimeMinutes(v.composition);
   }
   const allIds = new Set([...allLaunches.credits.map(r => r.employee_id), ...allLaunches.debits.map(r => r.employee_id)]);
   for (const id of allIds) {

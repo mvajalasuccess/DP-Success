@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAttendanceCertificates } from "@/lib/attendance-certificates";
 import { CompanyFilter } from "@/components/company-filter";
-import { balancesByEmployee, periodForDate, periodRangeLabel, type Period } from "@/lib/dp-model";
+import { balancesByEmployees, periodForDate, periodRangeLabel, type Period } from "@/lib/dp-model";
+import { reconcilePdfCredits } from "@/lib/overtime-composition";
 import { absenteeismRate as calculateAbsenteeismRate, employeeOverlapsPeriod, formatPercentage as pct, groupBy, HISTORICAL_ATTENDANCE_CUTOFF as HISTORICAL_CUTOFF, summarizeAttendance } from "@/lib/attendance-summary";
 import { fetchAllRows } from "@/lib/api/paginated-rows";
 import { todayInSaoPaulo } from "@/lib/period-schedule";
@@ -358,8 +359,8 @@ export function Kpis() {
           : noRows,
         currentPeriodIds.length
           ? fetchAllRows((from, to) => db.from("bank_hours")
-              .select("employee_id,period_id,minutes").eq("kind", "debito")
-              .in("period_id", currentPeriodIds).order("id").range(from, to))
+              .select("employee_id,period_id,entry_date,minutes").eq("kind", "debito")
+              .or(`period_id.in.(${currentPeriodIds.join(",")}),and(period_id.is.null,entry_date.gte.${currentPeriods[0]!.start_date},entry_date.lte.${currentPeriods.at(-1)!.end_date})`).order("id").range(from, to))
           : noRows,
         currentPeriods.length
           ? fetchAttendanceCertificates(currentPeriods[0]!.start_date, currentPeriods.at(-1)!.end_date)
@@ -381,7 +382,7 @@ export function Kpis() {
       );
       const timeByPeriod = groupBy(timeRecords.data, row => String(row.period_id));
       const occurrencesByPeriod = groupBy(occurrences.data, row => String(row.period_id));
-      const debitsByPeriod = groupBy(debits.data, row => String(row.period_id));
+      const debitsByPeriod = groupBy(debits.data, row => row.period_id ?? periodForDate(currentPeriods, row.entry_date)?.id ?? "");
       const overridesByPeriod = groupBy(overrides.data, row => String(row.period_id));
       const scheduleMinutes = new Map<string, number>(
         (schedules.data ?? []).map((row: any) => [String(row.id), Number(row.weekly_minutes)]),
@@ -522,39 +523,13 @@ export function Kpis() {
             attendance.debitMinutes += summary.debit;
           }
 
-          const overtimeRows = overtimeByPeriod.get(period.id) ?? [];
-          const importKey = (row: any) => {
-            const marker = String(row.notes ?? "").match(/\[PDF_IMPORT:[^\]]+\]/i)?.[0];
-            const group = row.launch_group_id || marker;
-            return group ? `${row.employee_id}:${group}` : "";
-          };
-          const isGrossPdfCredit = (row: any) =>
-            String(row.notes ?? "").toLowerCase().includes("crédito total do período");
-          const grossPdfKeys = new Set(overtimeRows.filter(isGrossPdfCredit).map(importKey).filter(Boolean));
-          const pdfNightMinutes = new Map<string, number>();
-          for (const row of overtimeRows) {
-            const key = importKey(row);
-            if (!grossPdfKeys.has(key)) continue;
-            const type = String(row.launch_type ?? "").toUpperCase();
-            if (type === "HE_60_NOTURNO" || type === "ADICIONAL_NOTURNO") {
-              pdfNightMinutes.set(key, (pdfNightMinutes.get(key) ?? 0) + Math.abs(Number(row.minutes || 0)));
-            }
-          }
+          const overtimeRows = reconcilePdfCredits(overtimeByPeriod.get(period.id) ?? []);
           for (const row of overtimeRows) {
             const employee = allowedEmployeesById.get(String(row.employee_id));
             if (!employee || manualByEmployee.has(employee.id)) continue;
             const type = String(row.launch_type ?? "").toUpperCase();
             const minutes = Math.abs(Number(row.minutes || 0));
-            const key = importKey(row);
-            if (isGrossPdfCredit(row)) {
-              // O crédito do cartão já contém o noturno do mesmo grupo de importação.
-              const night = pdfNightMinutes.get(key) ?? 0;
-              addOvertime(employee, { he60: Math.max(0, minutes - night) });
-              pdfNightMinutes.set(key, Math.max(0, night - minutes));
-              continue;
-            }
-            const field = type === "ADICIONAL_NOTURNO" && grossPdfKeys.has(key)
-              ? "he60Night" : overtimeFieldByType[type];
+            const field = overtimeFieldByType[type];
             if (field) addOvertime(employee, { [field]: minutes });
           }
         }
@@ -648,19 +623,19 @@ export function Kpis() {
       )
     );
 
+    let cancelled = false;
+    setBankBalance(0);
     void (async () => {
       try {
-        const balances = await Promise.all(
-          allowedEmployees.map(async employee => {
-            const rows = await balancesByEmployee(employee.id);
-            return rows.find(row => row.period.id === lastTarget.id)?.accumulated ?? 0;
-          }),
-        );
-        setBankBalance(balances.reduce((sum, value) => sum + value, 0));
+        const balances = await balancesByEmployees(allowedEmployees.map(employee => employee.id));
+        if (cancelled) return;
+        setBankBalance(allowedEmployees.reduce((sum, employee) =>
+          sum + (balances[employee.id]?.find(row => row.period.id === lastTarget.id)?.accumulated ?? 0), 0));
       } catch {
-        setBankBalance(0);
+        if (!cancelled) setBankBalance(0);
       }
     })();
+    return () => { cancelled = true; };
   }, [periods, employees, appliedYear, appliedMonth, appliedDepartment, appliedEmployees, appliedCompanyFilter]);
 
   const absenteeismRate = calculateAbsenteeismRate(metrics.expected, metrics.absenceMinutes);
