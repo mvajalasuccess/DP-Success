@@ -31,9 +31,10 @@ const ImportarCartaoPonto = lazy(() => import("@/screens/importar-cartao-ponto")
 const Ferias = lazy(() => import("@/screens/ferias").then(m => ({ default: m.Ferias })));
 const Passivos = lazy(() => import("@/screens/passivos").then(m => ({ default: m.Passivos })));
 const PontoAvulso = lazy(() => import("@/screens/ponto-avulso").then(m => ({ default: m.PontoAvulso })));
-import { countWorkingWeekdays } from "@/lib/feriados";
-import { dailyMinutesForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
-import { balancesByEmployees } from "@/lib/dp-model";
+import { absenteeismRate, employeeOverlapsPeriod, formatPercentage, groupBy, HISTORICAL_ATTENDANCE_CUTOFF, summarizeAttendance } from "@/lib/attendance-summary";
+import { fetchAllRows } from "@/lib/api/paginated-rows";
+import { todayInSaoPaulo } from "@/lib/period-schedule";
+import { balancesByEmployees, minutesToHours, periodRangeLabel, type Period } from "@/lib/dp-model";
 
 export const Route = createFileRoute("/")({
   head: () => ({ meta: [
@@ -490,7 +491,11 @@ function DashboardHome() {
   const chart = useChartEmployees();
   const navigate = useNavigate();
   const [companyFilter, setCompanyFilter] = useState("");
-  const [metrics, setMetrics] = useState({ employees: 0, overtime: 0, absenceDays: 0, certificates: 0, absenteeism: 0, turnover: 0, admissions: 0, terminations: 0, bankBalance: 0, period: "Nenhuma competência" });
+  const [periods, setPeriods] = useState<Period[]>([]);
+  const [selectedPeriodId, setSelectedPeriodId] = useState("");
+  const [loadingAttendance, setLoadingAttendance] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [metrics, setMetrics] = useState({ periodId: "", expected: 0, allowances: 0, employees: 0, overtime: 0, absenceDays: 0, certificates: 0, absenteeism: 0, turnover: 0, admissions: 0, terminations: 0, bankBalance: 0, period: "Nenhuma competência" });
   const [departments, setDepartments] = useState<Array<{ name: string; employees: number; minutes: number; contributors: ChartEmployee[] }>>([]);
   const [positiveBalances, setPositiveBalances] = useState<Array<{ name: string; minutes: number }>>([]);
   const [individualDebits, setIndividualDebits] = useState<Array<ChartEmployee & { minutes: number }>>([]);
@@ -509,8 +514,13 @@ function DashboardHome() {
   const [userRoleLabel, setUserRoleLabel] = useState("Usuário RH");
 
   useEffect(() => {
+    let cancelled = false;
+    setLoadingAttendance(true);
+    setPositiveBalances([]);
+    setLoadError("");
     void (async () => {
       const { data: sessionData } = await supabase.auth.getSession();
+      if (cancelled) return;
       if (!sessionData.session) {
         await navigate({ to: "/login", replace: true });
         return;
@@ -527,8 +537,14 @@ function DashboardHome() {
       // Os dados operacionais são buscados depois, já filtrados pela competência.
       const [emps, comp] = await Promise.all([
         db.from("employees").select("id,full_name,department_id,work_schedule_id,hire_date,termination_date,status,company_id,departments(name)"),
-        db.from("time_periods").select("*").lte("start_date", todayInSaoPaulo()).order("start_date", { ascending: false }).limit(1),
+        db.from("time_periods").select("*").lte("start_date", todayInSaoPaulo()).order("start_date", { ascending: false }),
       ]);
+
+      if (cancelled) return;
+      if (emps.error || comp.error) throw new Error(emps.error?.message ?? comp.error?.message);
+      const available = comp.data ?? [];
+      setPeriods(available.filter(period => period.end_date > HISTORICAL_ATTENDANCE_CUTOFF));
+      const competence = available.find(period => period.id === selectedPeriodId) ?? available[0];
 
       // Mantém no Dashboard as mesmas datas de desligamento já validadas
       // e usadas na tela de KPIs quando o cadastro antigo está incompleto.
@@ -544,15 +560,18 @@ function DashboardHome() {
           .normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
         return {
           ...employee,
+          hireDate: employee.hire_date ?? null,
+          status: String(employee.status ?? "ativo").trim().toLowerCase(),
           termination_date: employee.termination_date ?? confirmedTerminationDates[normalizedName] ?? null,
         };
       });
-      if (comp.data?.[0]?.id) {
+      if (competence) {
         const { data: noteRows, error: notesError } = await db
           .from("dashboard_competence_notes")
           .select("id,note,created_at,completed")
-          .eq("period_id", comp.data[0].id)
+          .eq("period_id", competence.id)
           .order("created_at", { ascending: true });
+        if (cancelled) return;
         if (notesError) {
           console.error("Falha ao carregar comentários da competência:", notesError.message);
           setCompetenceNotes([]);
@@ -569,12 +588,12 @@ function DashboardHome() {
         setCompetenceNotes([]);
         setCompetenceNote("");
       }
-      const competence = comp.data?.[0];
       const employees = competence
-        ? allEmployees.filter((e: any) =>
-            (!e.hire_date || e.hire_date <= competence.end_date) &&
-            (!e.termination_date || e.termination_date >= competence.start_date)
-          )
+        ? allEmployees.filter(employee => employeeOverlapsPeriod({
+            hireDate: employee.hireDate,
+            terminationDate: employee.termination_date,
+            status: employee.status,
+          }, competence))
         : allEmployees.filter((e: any) => e.status === "ativo");
       const activeEmployeeIds = new Set(employees.map((e: any) => e.id));
 
@@ -590,12 +609,12 @@ function DashboardHome() {
       ] = competence
         ? await Promise.all([
             db.from("overtime_records").select("employee_id,minutes,period_id,launch_type").eq("period_id", competence.id),
-            db.from("occurrences").select("employee_id,quantity,unit,occurrence_type_id,occurrence_date,end_date,period_id,occurrence_types(code)").eq("period_id", competence.id),
+            fetchAllRows((from, to) => db.from("occurrences").select("employee_id,quantity,unit,occurrence_type_id,occurrence_date,end_date,period_id,occurrence_types(code)").eq("period_id", competence.id).order("id").range(from, to)),
             fetchAttendanceCertificates(competence.start_date, competence.end_date),
-            db.from("time_records").select("employee_id,period_id,expected_minutes,worked_minutes").eq("period_id", competence.id),
-            db.from("bank_hours").select("employee_id,period_id,minutes,kind,adjustment_direction").eq("period_id", competence.id),
+            fetchAllRows((from, to) => db.from("time_records").select("employee_id,period_id,expected_minutes,worked_minutes").eq("period_id", competence.id).order("id").range(from, to)),
+            fetchAllRows((from, to) => db.from("bank_hours").select("employee_id,period_id,minutes,kind,adjustment_direction").eq("period_id", competence.id).eq("kind", "debito").order("id").range(from, to)),
             db.from("work_schedules").select("id,weekly_minutes"),
-            db.from("point_closing_overrides").select("employee_id,period_id,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").eq("period_id", competence.id),
+            fetchAllRows((from, to) => db.from("point_closing_overrides").select("employee_id,period_id,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").eq("period_id", competence.id).order("employee_id").order("period_id").range(from, to)),
             db.from("holidays").select("holiday_date").eq("is_demo", false),
           ])
         : [
@@ -608,14 +627,15 @@ function DashboardHome() {
             { data: [], error: null },
             { data: [], error: null },
           ];
+      if (cancelled) return;
+      const overrideMissing = overrideRows.error?.code === "PGRST205" || overrideRows.error?.code === "42P01";
+      const attendanceError = [occ, cert, timeRows, bankRows, scheduleRows, holidayRows,
+        ...(overrideMissing ? [] : [overrideRows])].find(result => result.error)?.error;
+      if (attendanceError) throw new Error(attendanceError.message);
       const scheduleMap = new Map<string, number>((scheduleRows.data ?? []).map((s: any) => [String(s.id), Number(s.weekly_minutes || 0)]));
       const additionalHolidayDates = new Set(
         (holidayRows.data ?? []).map((row: any) => String(row.holiday_date).slice(0, 10)),
       );
-      const dailyMinutes = (employeeId: string) => {
-        const employee = employees.find((e: any) => e.id === employeeId);
-        return dailyMinutesForPeriod(competence, scheduleMap.get(String(employee?.work_schedule_id ?? "")));
-      };
       const overtimeData = overtimeRows.data ?? [];
       const occurrences = occ.data ?? [];
       const overrides = (overrideRows.data ?? []) as any[];
@@ -654,9 +674,8 @@ function DashboardHome() {
       const currentOccurrences = occurrences.filter((x: any) => periodId && x.period_id === periodId && activeEmployeeIds.has(x.employee_id));
       const codeOf = (x: any) => String(x.occurrence_types?.code ?? "").toLowerCase();
       const absenceRows = currentOccurrences.filter((x: any) => ["falta", "falta_justificada", "falta_injustificada"].includes(codeOf(x)));
-      const folgaRows = currentOccurrences.filter((x: any) => ["folga_abonada", "folga_descontada"].includes(codeOf(x)));
-      const declarationRows = currentOccurrences.filter((x: any) => codeOf(x) === "declaracao_horas");
-      const absenceDays = absenceRows.reduce((sum: number, x: any) => sum + Number(x.quantity || 0), 0);
+      const folgaRows = currentOccurrences.filter((x: any) => ["folga_abonada", "folga_descontada", "folga"].includes(codeOf(x)));
+      const declarationRows = currentOccurrences.filter((x: any) => ["declaracao_horas", "declaracao"].includes(codeOf(x)));
       const employeeMap = new Map<string, string>(allEmployees.map((e: any) => [String(e.id), String(e.full_name || "Funcionário")]));
       const countByEmployee = (rows: any[]) => {
         const counts = new Map<string, number>();
@@ -666,111 +685,57 @@ function DashboardHome() {
       setAbsencePeople(countByEmployee(absenceRows));
       setFolgaPeople(countByEmployee(folgaRows));
       setDeclarationPeople(countByEmployee(declarationRows));
-      const declarationMinutes = declarationRows
-        .reduce((sum: number, x: any) => sum + Math.round(Number(x.quantity || 0) * 60), 0);
       const certificateRows = (cert.data ?? []).filter((x: any) => {
         if (!competence) return false;
         return x.start_date <= competence.end_date && x.end_date >= competence.start_date && activeEmployeeIds.has(x.employee_id);
       });
-      const minutesForOccurrence = (row: any) => {
-        const unit = String(row.unit ?? "dias").toLowerCase();
-        const quantity = Number(row.quantity || 0);
-        return Math.round(unit.startsWith("dia") ? quantity * dailyMinutes(String(row.employee_id)) : unit.startsWith("hor") ? quantity * 60 : quantity);
-      };
-      const overriddenIds = new Set(overrides.map((row: any) => String(row.employee_id)));
-      const summarizeOccurrence = (
-        name: string,
-        rows: any[],
-        minutesFor: (row: any) => number,
-        minutesForOverride?: (row: any) => number,
-      ) => {
-        let minutes = 0;
-        const contributors: ChartEmployee[] = [];
-        const add = (row: any, value: number) => {
-          minutes += value;
-          const id = String(row.employee_id);
-          const employeeName = employeeMap.get(id);
-          if (value && employeeName) contributors.push({ id, name: employeeName });
-        };
-        for (const row of rows) {
-          if (!minutesForOverride || !overriddenIds.has(String(row.employee_id))) add(row, minutesFor(row));
-        }
-        if (minutesForOverride) {
-          for (const row of overrides) add(row, minutesForOverride(row));
-        }
-        return { name, minutes, contributors };
-      };
-      setOccurrenceHours([
-        summarizeOccurrence("Faltas", absenceRows, minutesForOccurrence,
-          row => Math.round(Number(row.absence_quantity || 0) * dailyMinutes(String(row.employee_id)))),
-        summarizeOccurrence("Folgas", folgaRows, minutesForOccurrence),
-        summarizeOccurrence("Atestados", certificateRows,
-          row => Math.round(Number(row.days || 0) * dailyMinutes(String(row.employee_id))),
-          row => Number(row.certificate_minutes || 0)),
-        summarizeOccurrence("Declarações de horas", declarationRows, minutesForOccurrence,
-          row => Number(row.declaration_minutes || 0)),
-      ]);
-      const certificateDays = certificateRows.reduce((sum: number, x: any) => sum + Number(x.days || 0), 0);
       setCertificatePeople(countByEmployee(certificateRows));
-      const currentTime = (timeRows.data ?? []).filter((x: any) => (!periodId || x.period_id === periodId) && activeEmployeeIds.has(x.employee_id));
-      // Reutiliza overrideByEmployee criado junto às fontes do Dashboard.
-      const timeExpectedByEmployee = new Map<string, number>();
-      currentTime.forEach((x: any) => {
-        timeExpectedByEmployee.set(
-          String(x.employee_id),
-          (timeExpectedByEmployee.get(String(x.employee_id)) ?? 0) + Number(x.expected_minutes || 0),
-        );
-      });
-      // A carga explícita da competência define as horas previstas.
-      const expectedMinutes = competence
-        ? employees.reduce((sum: number, employee: any) => {
-            const override = overrideByEmployee.get(String(employee.id));
-            if (override) return sum + Number(override.expected_minutes || 0);
-            const recordedExpected = timeExpectedByEmployee.get(String(employee.id));
-            if (competence.weekly_minutes == null && recordedExpected !== undefined) return sum + recordedExpected;
-            const start = employee.hire_date && employee.hire_date > competence.start_date ? employee.hire_date : competence.start_date;
-            const end = employee.termination_date && employee.termination_date < competence.end_date ? employee.termination_date : competence.end_date;
-            if (end < start) return sum;
-            return sum + Math.round(countWorkingWeekdays(start, end, additionalHolidayDates) * dailyMinutes(employee.id));
-          }, 0)
-        : currentTime.reduce((sum: number, x: any) => sum + Number(x.expected_minutes || 0), 0);
-      const debitMinutes = (bankRows.data ?? [])
-        .filter((x: any) =>
-          periodId &&
-          x.period_id === periodId &&
-          activeEmployeeIds.has(x.employee_id) &&
-          x.kind === "debito" &&
-          !overrideByEmployee.has(String(x.employee_id))
-        )
-        .reduce((sum: number, x: any) => sum + Math.abs(Number(x.minutes || 0)), 0);
-      // Absenteísmo segue exatamente a mesma regra da tela de KPIs:
-      // (faltas + débitos + abonos) / horas previstas.
-      // Atestados e declarações são exibidos separadamente e não entram no indicador.
-      const allowanceRows = (occ.data ?? []).filter((x: any) => {
-        const code = String(x.occurrence_types?.code ?? "").toLowerCase();
-        return periodId && x.period_id === periodId && activeEmployeeIds.has(x.employee_id) && code === "abono";
-      });
-      const allowanceMinutes = allowanceRows.reduce(
-        (sum: number, x: any) => sum + (String(x.unit ?? "dias").toLowerCase().startsWith("dia")
-          ? Number(x.quantity || 0) * dailyMinutes(x.employee_id)
-          : String(x.unit ?? "").toLowerCase().startsWith("hor")
-            ? Number(x.quantity || 0) * 60
-            : Number(x.quantity || 0)),
-        0,
-      );
-      let absenceMinutes =
-        absenceRows
-          .filter((x: any) => !overrideByEmployee.has(String(x.employee_id)))
-          .reduce((sum: number, x: any) => sum + Number(x.quantity || 0) * dailyMinutes(x.employee_id), 0)
-        + allowanceMinutes
-        + debitMinutes;
-      for (const override of overrides) {
-        if (!periodId || override.period_id !== periodId || !activeEmployeeIds.has(override.employee_id)) continue;
-        absenceMinutes +=
-          Math.round(Number(override.absence_quantity || 0) * dailyMinutes(override.employee_id))
-          + Number(override.allowance_minutes || 0)
-          + Number(override.debit_minutes || 0);
-      }
+
+      const occurrencesByEmployee = groupBy(currentOccurrences, row => String(row.employee_id));
+      const certificatesByEmployee = groupBy(certificateRows, (row: any) => String(row.employee_id));
+      const timeByEmployee = groupBy(timeRows.data ?? [], row => String(row.employee_id));
+      const debitsByEmployee = groupBy(bankRows.data ?? [], row => String(row.employee_id));
+      const attendance = competence ? employees.map(employee => {
+        const id = String(employee.id);
+        return {
+          id,
+          name: employeeMap.get(id) ?? "Funcionário",
+          ...summarizeAttendance(competence, {
+            hireDate: employee.hireDate,
+            terminationDate: employee.termination_date,
+            status: employee.status,
+          }, {
+            weeklyMinutes: scheduleMap.get(String(employee.work_schedule_id ?? "")),
+            occurrences: occurrencesByEmployee.get(id) ?? [],
+            certificates: certificatesByEmployee.get(id) ?? [],
+            timeRecords: timeByEmployee.get(id) ?? [],
+            debits: debitsByEmployee.get(id) ?? [],
+            manual: overrideByEmployee.get(id),
+            holidays: additionalHolidayDates,
+          }),
+        };
+      }) : [];
+
+      const totals = attendance.reduce((sum, row) => ({
+        absenceDays: sum.absenceDays + row.absenceDays,
+        expected: sum.expected + row.expected,
+        lost: sum.lost + row.lost,
+        allowances: sum.allowances + row.allowances,
+      }), { absenceDays: 0, expected: 0, lost: 0, allowances: 0 });
+      setOccurrenceHours(([
+        ["Faltas", "absence"],
+        ["Folgas", "daysOff"],
+        ["Atestados", "certificateMinutes"],
+        ["Declarações de horas", "declarations"],
+      ] as const).map(([name, field]) => ({
+        name,
+        minutes: attendance.reduce((sum, row) => sum + row[field], 0),
+        contributors: attendance.filter(row => row[field] > 0).map(({ id, name }) => ({ id, name })),
+      })));
+      setIndividualDebits(attendance
+        .filter(row => row.debit > 0)
+        .map(({ id, name, debit }) => ({ id, name, minutes: debit }))
+        .sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name, "pt-BR")));
 
       const departmentByEmployee = new Map(
         employees.map((employee: any) => [String(employee.id), employee.departments?.name || "Sem departamento"]),
@@ -795,9 +760,7 @@ function DashboardHome() {
       setDepartments([...deptMap.values()].sort((a, b) => b.minutes - a.minutes).slice(0, 6));
       // Renderiza os indicadores principais antes do cálculo mais pesado do Banco de Horas.
       // O saldo detalhado continua sendo carregado em seguida, sem bloquear a primeira pintura.
-      const periodLabel = competence
-        ? `Competência ${String(competence.reference_month).padStart(2, "0")}/${competence.reference_year}`
-        : "Nenhuma competência";
+      const periodLabel = competence ? periodRangeLabel(competence) : "Nenhuma competência";
       const turnoverHeadcount = competence && competence.end_date > "2026-07-20"
         ? allEmployees.filter((employee: any) => (!employee.hire_date || employee.hire_date <= competence.end_date) &&
             (!employee.termination_date || employee.termination_date > competence.end_date)).length
@@ -805,11 +768,12 @@ function DashboardHome() {
       setMetrics({
         employees: employees.length,
         overtime,
-        absenceDays,
+        periodId: competence?.id ?? "",
+        absenceDays: totals.absenceDays,
         certificates: certificateRows.length,
-        absenteeism: expectedMinutes > 0
-          ? Math.round((absenceMinutes / expectedMinutes) * 1000) / 10
-          : 0,
+        expected: totals.expected,
+        allowances: totals.allowances,
+        absenteeism: absenteeismRate(totals.expected, totals.lost),
         turnover: turnoverHeadcount > 0
           ? (((allEmployees.filter((e: any) => competence && e.hire_date >= competence.start_date && e.hire_date <= competence.end_date).length +
               allEmployees.filter((e: any) => competence && e.termination_date && e.termination_date >= competence.start_date && e.termination_date <= competence.end_date).length) / 2) / turnoverHeadcount) * 100
@@ -820,9 +784,14 @@ function DashboardHome() {
         period: periodLabel,
       });
 
+      setLoadingAttendance(false);
       // O saldo positivo detalhado é calculado depois, sem bloquear os cards principais.
       const targetPeriodId = competence?.id ?? null;
-      const balancesByEmployee = await balancesByEmployees(employees.map((employee: any) => String(employee.id)));
+      const balancesByEmployee = await balancesByEmployees(employees.map(employee => String(employee.id))).catch(error => {
+        console.error("Falha ao carregar o Banco de Horas:", error);
+        return null;
+      });
+      if (cancelled || !balancesByEmployee) return;
       const positiveResults = employees.map((employee: any) => {
         const balances = balancesByEmployee[String(employee.id)] ?? [];
         const monthly = balances.find((item: any) => item.period.id === targetPeriodId);
@@ -830,28 +799,16 @@ function DashboardHome() {
         const payableMinutes = Number(monthly.dashboardBalance || 0);
         return payableMinutes > 0 ? { name: employee.full_name, minutes: payableMinutes } : null;
       });
-      const debitByEmployee = new Map<string, number>();
-      (bankRows.data ?? []).forEach((row: any) => {
-        const employeeId = String(row.employee_id);
-        if (!targetPeriodId || row.period_id !== targetPeriodId || !activeEmployeeIds.has(employeeId) ||
-            row.kind !== "debito" || overrideByEmployee.has(employeeId)) return;
-        debitByEmployee.set(employeeId, (debitByEmployee.get(employeeId) ?? 0) + Math.abs(Number(row.minutes || 0)));
-      });
-      overrides.forEach((row: any) => {
-        const employeeId = String(row.employee_id);
-        if (!targetPeriodId || row.period_id !== targetPeriodId || !activeEmployeeIds.has(employeeId)) return;
-        const minutes = Math.abs(Number(row.debit_minutes || 0));
-        if (minutes > 0) debitByEmployee.set(employeeId, (debitByEmployee.get(employeeId) ?? 0) + minutes);
-      });
-      setIndividualDebits([...debitByEmployee.entries()]
-        .filter(([, minutes]) => minutes > 0)
-        .map(([id, minutes]) => ({ id, name: employeeMap.get(id) || "Funcionário", minutes }))
-        .sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name, "pt-BR")));
       const bankBalance = positiveResults.reduce((sum, item) => sum + (item?.minutes ?? 0), 0);
       setPositiveBalances(positiveResults.filter((item): item is { name: string; minutes: number } => Boolean(item)).sort((a, b) => b.minutes - a.minutes));
       setMetrics(current => ({ ...current, bankBalance }));
-    })();
-  }, [companyFilter]);
+    })().catch((error: unknown) => {
+      if (cancelled) return;
+      setLoadError(error instanceof Error ? error.message : "Não foi possível carregar a competência.");
+      setLoadingAttendance(false);
+    });
+    return () => { cancelled = true; };
+  }, [companyFilter, selectedPeriodId, navigate]);
 
   async function saveCompetenceNote() {
     const text = competenceNote.trim();
@@ -868,15 +825,7 @@ function DashboardHome() {
       return;
     }
 
-    const { data: competence, error: competenceError } = await supabase
-      .from("time_periods")
-      .select("id")
-      .lte("start_date", todayInSaoPaulo())
-      .order("start_date", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (competenceError || !competence?.id) {
+    if (!metrics.periodId || loadingAttendance || loadError) {
       window.alert("Não foi possível identificar a competência para salvar os comentários.");
       setSavingNote(false);
       return;
@@ -885,7 +834,7 @@ function DashboardHome() {
     const { data: savedRow, error } = await supabase
       .from("dashboard_competence_notes")
       .insert({
-        period_id: competence.id,
+        period_id: metrics.periodId,
         note: text,
         updated_by: sessionData.session.user.id,
       })
@@ -992,7 +941,7 @@ function DashboardHome() {
 
   const cards = [
     ["Funcionários ativos", String(metrics.employees), UsersRound, "ativos na competência"],
-    ["Absenteísmo", metrics.absenteeism.toFixed(1) + "%", CalendarX, "horas perdidas ÷ previstas"],
+    ["Absenteísmo", metrics.expected > 0 ? formatPercentage(metrics.absenteeism) : "Sem dados", CalendarX, `${minutesToHours(metrics.allowances)} de abonos`],
     ["Turnover", metrics.turnover.toFixed(1) + "%", TrendingUp, metrics.admissions + " admissões · " + metrics.terminations + " desligamentos"],
     ["Banco de horas", fmt(metrics.bankBalance), WalletCards, "saldo positivo disponível"],
   ] as const;
@@ -1014,23 +963,44 @@ function DashboardHome() {
               <div>
                 <p className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#7cebd0]">ANÁLISE • DP SUCCESS</p>
                 <h1 style={{ color: "#ffffff", WebkitTextFillColor: "#ffffff" }} className="!text-white text-2xl font-semibold tracking-tight sm:text-[30px]">Dashboard</h1>
-                <p className="mt-2 text-sm text-slate-200">Resumo executivo de RH e DP da competência atual.</p>
+                <p className="mt-2 text-sm text-slate-200">Resumo executivo de RH e DP da competência selecionada.</p>
               </div>
               <div className="min-w-[190px] rounded-xl border border-white/15 bg-white/[0.08] px-5 py-3 backdrop-blur-sm">
-                <p className="text-xs font-medium text-slate-200">Competência atual</p>
-                <p className="mt-1 text-lg font-semibold text-white">{metrics.period}</p>
+                <p className="text-xs font-medium text-slate-200">Competência</p>
+                <p className="mt-1 text-lg font-semibold text-white">{loadingAttendance ? "Carregando…" : metrics.period}</p>
               </div>
             </div>
           </section>
-          <Card className="mt-6 min-w-0 p-3 sm:p-4"><label className="grid w-full min-w-0 max-w-sm gap-1.5 text-sm font-medium"><span>Empresa</span><CompanyFilter value={companyFilter} onChange={setCompanyFilter} className="block w-full min-w-0 max-w-full box-border rounded-lg border bg-background px-3 py-2 text-sm" /></label><p className="mt-2 text-xs text-muted-foreground">O filtro afeta somente os indicadores e listas exibidos no Dashboard; não altera lançamentos nem competências fechadas.</p></Card>
+          <Card className="mt-6 grid min-w-0 gap-4 p-3 sm:grid-cols-2 sm:p-4">
+            <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+              Empresa
+              <CompanyFilter value={companyFilter} onChange={setCompanyFilter} className="block w-full min-w-0 rounded-lg border bg-background px-3 py-2 text-sm" />
+            </label>
+            <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+              Competência
+              <select value={selectedPeriodId} disabled={savingNote || noteActionId !== null}
+                onChange={event => {
+                  setLoadingAttendance(true);
+                  setCompetenceNotes([]);
+                  setCompetenceNote("");
+                  setEditingNoteId(null);
+                  setEditingNoteText("");
+                  setSelectedPeriodId(event.target.value);
+                }} className="w-full min-w-0 rounded-lg border bg-background px-3 py-2 text-sm">
+                <option value="">Competência atual</option>
+                {periods.map(period => <option key={period.id} value={period.id}>{periodRangeLabel(period)}</option>)}
+              </select>
+            </label>
+          </Card>
+          {loadError && <p role="alert" className="mt-3 text-sm text-destructive">Falha ao carregar os dados. {loadError}</p>}
           <section className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {cards.map(([label, value, Icon, detail]) => (
               <Card key={label} className="p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm text-muted-foreground">{label}</p>
-                    <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">{value}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
+                    <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">{loadingAttendance || loadError ? "—" : value}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{loadingAttendance || loadError ? "" : detail}</p>
                   </div>
                   <div className="rounded-xl bg-primary/10 p-2.5 text-primary"><Icon className="h-5 w-5" /></div>
                 </div>
@@ -1153,7 +1123,7 @@ function DashboardHome() {
                 className="mt-4 w-full resize-y rounded-lg border border-input bg-background px-3 py-2.5 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-ring"
               />
               <div className="mt-3 flex justify-end">
-                <button data-role-sensitive type="button" onClick={() => void saveCompetenceNote()} disabled={savingNote || !competenceNote.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60">
+                <button data-role-sensitive type="button" onClick={() => void saveCompetenceNote()} disabled={loadingAttendance || Boolean(loadError) || savingNote || !competenceNote.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60">
                   <Save className="h-4 w-4" />
                   {savingNote ? "Salvando..." : "Adicionar comentário"}
                 </button>

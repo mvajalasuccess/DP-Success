@@ -1,6 +1,11 @@
 import { supabase } from "@/integrations/supabase/client";
 
-export async function fetchAttendanceCertificates(startDate: string, endDate: string) {
+type CertificateRow = { id: string; employee_id: string; start_date: string; end_date: string; days: number };
+
+export async function fetchAttendanceCertificates(startDate: string, endDate: string): Promise<{
+  data: CertificateRow[] | null;
+  error: { message: string; code?: string } | null;
+}> {
   const result = await (supabase as any).rpc("attendance_certificate_indicators", {
     range_start: startDate,
     range_end: endDate,

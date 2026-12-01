@@ -4,6 +4,9 @@
  * devem usar estas funções para evitar cálculos divergentes.
  */
 import { supabase } from "@/integrations/supabase/client";
+import { occurrenceMinutes } from "@/lib/attendance-summary";
+
+export { occurrenceMinutes } from "@/lib/attendance-summary";
 
 export type CreditType = "HE_60" | "HE_60_NOTURNO" | "HE_100" | "HE_100_NOTURNO" | "ADICIONAL_NOTURNO" | "INTERJORNADA_50";
 
@@ -87,15 +90,6 @@ export function periodRangeLabel(p: Pick<Period, "start_date" | "end_date">) {
 export const PERIOD_STATUS_LABEL: Record<string, string> = { aberto: "Aberto", em_conferencia: "Em conferência", fechado: "Fechado" };
 
 /** Converte quantidade de uma ocorrência para minutos (dias = jornada diária informada, padrão 480). */
-export function occurrenceMinutes(quantity: number | null, unit: string, dailyMinutes = 480) {
-  const q = Number(quantity || 0);
-  const u = unit.toLowerCase();
-  if (u.startsWith("min")) return q;
-  if (u.startsWith("hor")) return Math.round(q * 60);
-  if (u.startsWith("dia")) return Math.round(q * dailyMinutes);
-  return 0;
-}
-
 // ---------- Acesso a dados compartilhado ----------
 function check<T>(r: { data: T | null; error: { message: string } | null }): T {
   if (r.error) throw new Error(r.error.message);

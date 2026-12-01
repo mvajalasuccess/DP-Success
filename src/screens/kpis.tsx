@@ -5,9 +5,10 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAttendanceCertificates } from "@/lib/attendance-certificates";
 import { CompanyFilter } from "@/components/company-filter";
-import { balancesByEmployee, occurrenceMinutes, periodForDate, periodRangeLabel, type Period } from "@/lib/dp-model";
-import { countWorkingWeekdays } from "@/lib/feriados";
-import { dailyMinutesForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
+import { balancesByEmployee, periodForDate, periodRangeLabel, type Period } from "@/lib/dp-model";
+import { absenteeismRate as calculateAbsenteeismRate, employeeOverlapsPeriod, formatPercentage as pct, groupBy, HISTORICAL_ATTENDANCE_CUTOFF as HISTORICAL_CUTOFF, summarizeAttendance } from "@/lib/attendance-summary";
+import { fetchAllRows } from "@/lib/api/paginated-rows";
+import { todayInSaoPaulo } from "@/lib/period-schedule";
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid, AreaChart, Area, ScatterChart, Scatter, ZAxis } from "recharts";
 
 import { ScreenBrand } from "@/components/screen-brand";
@@ -83,55 +84,7 @@ type MonthlyKpi = {
   contributors: Partial<Record<ContributorKey, ChartEmployee[]>>;
 };
 
-const HISTORICAL_CUTOFF = "2026-07-20";
 const DEFAULT_DAILY_MINUTES = 528;
-const DAY_MS = 86400000;
-const absenceCodes = new Set(["falta", "falta_justificada", "falta_injustificada"]);
-
-function dateNumber(date: string) {
-  return Date.parse(date) / DAY_MS;
-}
-
-function certificateDaysInPeriod(
-  certificate: { start_date: string; end_date: string; days: number },
-  period: Period,
-) {
-  const start = dateNumber(certificate.start_date);
-  // A quantidade registrada limita o afastamento a partir da data inicial.
-  const end = Math.min(dateNumber(certificate.end_date), start + Number(certificate.days || 0) - 1);
-  return Math.max(0, Math.min(end, dateNumber(period.end_date))
-    - Math.max(start, dateNumber(period.start_date)) + 1);
-}
-
-function employeeOverlapsPeriod(employee: Employee, period: Period) {
-  return (!employee.hireDate || employee.hireDate <= period.end_date) &&
-    (employee.terminationDate ? employee.terminationDate >= period.start_date : employee.status === "ativo");
-}
-
-function groupBy<T>(rows: T[], keyOf: (row: T) => string) {
-  const groups = new Map<string, T[]>();
-  for (const row of rows) {
-    const key = keyOf(row);
-    const group = groups.get(key);
-    if (group) group.push(row);
-    else groups.set(key, [row]);
-  }
-  return groups;
-}
-
-async function fetchAllKpiRows(
-  fetchPage: (from: number, to: number) => PromiseLike<{ data: any[] | null; error: { message: string; code?: string } | null }>,
-) {
-  const pageSize = 500;
-  const rows: any[] = [];
-  for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await fetchPage(offset, offset + pageSize - 1);
-    if (error) return { data: [], error };
-    rows.push(...(data ?? []));
-    if (!data || data.length < pageSize) return { data: rows, error: null };
-  }
-}
-
 function overtimeTotal(values: typeof emptyOvertime) {
   return values.he60 + values.he60Night + values.he100 + values.he100Night + values.he20;
 }
@@ -160,10 +113,6 @@ function fmt(minutes: number) {
   const sign = minutes < 0 ? "-" : "";
   const value = Math.abs(Math.round(minutes));
   return sign + Math.floor(value / 60) + "h " + String(value % 60).padStart(2, "0") + "m";
-}
-
-function pct(value: number) {
-  return value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
 }
 
 function daysFmt(value: number) {
@@ -387,28 +336,28 @@ export function Kpis() {
         historical, overtime, timeRecords, occurrences, debits, certificates, schedules, overrides,
       ] = await Promise.all([
         historicalPeriods.length
-          ? fetchAllKpiRows((from, to) => db.from("historical_kpi_data")
+          ? fetchAllRows((from, to) => db.from("historical_kpi_data")
               .select(`${closingFields},reference_year,reference_month,registration,employee_name,department_name`)
               .eq("reference_year", appliedYear).order("id").range(from, to))
           : noRows,
         currentPeriodIds.length
-          ? fetchAllKpiRows((from, to) => db.from("overtime_records")
+          ? fetchAllRows((from, to) => db.from("overtime_records")
               .select("employee_id,period_id,reference_date,minutes,launch_type,launch_group_id,notes")
               .or(`period_id.in.(${currentPeriodIds.join(",")}),and(period_id.is.null,reference_date.gte.${currentPeriods[0]!.start_date},reference_date.lte.${currentPeriods.at(-1)!.end_date})`)
               .order("id").range(from, to))
           : noRows,
         currentPeriodIds.length
-          ? fetchAllKpiRows((from, to) => db.from("time_records")
+          ? fetchAllRows((from, to) => db.from("time_records")
               .select("employee_id,period_id,expected_minutes,worked_minutes")
               .in("period_id", currentPeriodIds).order("id").range(from, to))
           : noRows,
         currentPeriodIds.length
-          ? fetchAllKpiRows((from, to) => db.from("occurrences")
+          ? fetchAllRows((from, to) => db.from("occurrences")
               .select("employee_id,period_id,quantity,unit,occurrence_types(code)")
               .in("period_id", currentPeriodIds).order("id").range(from, to))
           : noRows,
         currentPeriodIds.length
-          ? fetchAllKpiRows((from, to) => db.from("bank_hours")
+          ? fetchAllRows((from, to) => db.from("bank_hours")
               .select("employee_id,period_id,minutes").eq("kind", "debito")
               .in("period_id", currentPeriodIds).order("id").range(from, to))
           : noRows,
@@ -416,7 +365,7 @@ export function Kpis() {
           ? fetchAttendanceCertificates(currentPeriods[0]!.start_date, currentPeriods.at(-1)!.end_date)
           : noRows,
         db.from("work_schedules").select("id,weekly_minutes"),
-        fetchAllKpiRows((from, to) => db.from("point_closing_overrides").select(closingFields)
+        fetchAllRows((from, to) => db.from("point_closing_overrides").select(closingFields)
           .in("period_id", yearPeriods.map(p => p.id)).order("employee_id").order("period_id").range(from, to)),
       ]);
 
@@ -438,8 +387,6 @@ export function Kpis() {
         (schedules.data ?? []).map((row: any) => [String(row.id), Number(row.weekly_minutes)]),
       );
 
-      const dailyMinutesFor = (period: Period, employee: Employee) =>
-        dailyMinutesForPeriod(period, scheduleMinutes.get(employee.workScheduleId ?? ""));
       const normalizeName = (value: unknown) =>
         String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
       const resolveHistoricalEmployee = (row: any) => {
@@ -543,85 +490,36 @@ export function Kpis() {
           ), (row: any) => String(row.employee_id));
 
           for (const employee of allowedEmployees) {
-            const daily = dailyMinutesFor(period, employee);
-            const overlaps = employeeOverlapsPeriod(employee, period);
-            if (selected && overlaps) participants.add(employee.id);
             const manual = manualByEmployee.get(employee.id);
-            let absenceDays = 0;
-            let absence = 0;
-            let allowance = 0;
-            let declarations = 0;
-            let certificateMinutes = 0;
-            let certificateDays = 0;
-            let debit = 0;
-            let expected = 0;
-            let worked: number | undefined;
-
-            for (const row of occurrencesByEmployee.get(employee.id) ?? []) {
-              const code = String(row.occurrence_types?.code ?? "").toLowerCase();
-              const minutes = occurrenceMinutes(row.quantity, String(row.unit ?? "dias"), daily);
-              if (code === "folga_abonada" || code === "folga_descontada" || code === "folga") {
-                attendance.folgasDays += minutes / daily;
-                attendance.folgasMinutes += minutes;
-                record(employee, { daysOff: minutes });
-              }
-              if (manual && code !== "declaracao_horas" && code !== "declaracao") continue;
-              if (absenceCodes.has(code)) {
-                absence += minutes;
-                absenceDays += String(row.unit ?? "dias").toLowerCase().startsWith("dia")
-                  ? Number(row.quantity || 0) : minutes / daily;
-              } else if (code === "abono" || code === "folga_abonada") {
-                allowance += minutes;
-              } else if (code === "declaracao_horas" || code === "declaracao") {
-                declarations += minutes;
-              }
-            }
-
-            if (manual) {
-              expected = Number(manual.expected_minutes || 0);
-              worked = Number(manual.worked_minutes || 0);
-              absenceDays = Number(manual.absence_quantity || 0);
-              absence = Math.round(absenceDays * daily);
-              allowance = Number(manual.allowance_minutes || 0);
-              declarations = Number(manual.declaration_minutes || 0) || declarations;
-              certificateMinutes = Number(manual.certificate_minutes || 0);
-              certificateDays = certificateMinutes / daily;
-              debit = Math.abs(Number(manual.debit_minutes || 0));
-              addOvertime(employee, closingOvertime(manual));
-            } else {
-              for (const row of timeByEmployee.get(employee.id) ?? []) {
-                expected += Number(row.expected_minutes || 0);
-                if (row.worked_minutes != null) worked = (worked ?? 0) + Number(row.worked_minutes);
-              }
-              if ((period.weekly_minutes != null || expected <= 0) && overlaps) {
-                const start = employee.hireDate && employee.hireDate > period.start_date ? employee.hireDate : period.start_date;
-                const end = employee.terminationDate && employee.terminationDate < period.end_date ? employee.terminationDate : period.end_date;
-                expected = Math.round(countWorkingWeekdays(start, end, additionalHolidayDateSet) * daily);
-              }
-              for (const row of certificatesByEmployee.get(employee.id) ?? []) {
-                const days = certificateDaysInPeriod(row, period);
-                certificateDays += days;
-                certificateMinutes += Math.round(days * daily);
-              }
-              for (const row of debitsByEmployee.get(employee.id) ?? []) {
-                debit += Math.abs(Number(row.minutes || 0));
-              }
-            }
-
-            const abonos = allowance + declarations + certificateMinutes;
-            record(employee, {
-              lost: absence + abonos + debit, debits: debit, absences: absence,
-              allowances: abonos, certificates: certificateMinutes, declarations,
+            if (manual) addOvertime(employee, closingOvertime(manual));
+            if (!employeeOverlapsPeriod(employee, period)) continue;
+            if (selected) participants.add(employee.id);
+            const summary = summarizeAttendance(period, employee, {
+              weeklyMinutes: scheduleMinutes.get(employee.workScheduleId ?? ""),
+              occurrences: occurrencesByEmployee.get(employee.id) ?? [],
+              certificates: certificatesByEmployee.get(employee.id) ?? [],
+              timeRecords: timeByEmployee.get(employee.id) ?? [],
+              debits: debitsByEmployee.get(employee.id) ?? [],
+              manual,
+              holidays: additionalHolidayDateSet,
             });
-            attendance.expected += expected;
-            attendance.worked += worked ?? Math.max(0, expected - absence - abonos - debit);
-            attendance.faltasDays += absenceDays;
-            attendance.faltasMinutes += absence;
-            attendance.atestadosDays += certificateDays;
-            attendance.atestadosMinutes += certificateMinutes;
-            attendance.declaracoesMinutes += declarations;
-            attendance.abonosMinutes += abonos;
-            attendance.debitMinutes += debit;
+
+            record(employee, {
+              lost: summary.lost, debits: summary.debit, absences: summary.absence,
+              allowances: summary.allowances, certificates: summary.certificateMinutes,
+              declarations: summary.declarations, daysOff: summary.daysOff,
+            });
+            attendance.expected += summary.expected;
+            attendance.worked += summary.worked;
+            attendance.faltasDays += summary.absenceDays;
+            attendance.faltasMinutes += summary.absence;
+            attendance.folgasDays += summary.daysOffDays;
+            attendance.folgasMinutes += summary.daysOff;
+            attendance.atestadosDays += summary.certificateDays;
+            attendance.atestadosMinutes += summary.certificateMinutes;
+            attendance.declaracoesMinutes += summary.declarations;
+            attendance.abonosMinutes += summary.allowances;
+            attendance.debitMinutes += summary.debit;
           }
 
           const overtimeRows = overtimeByPeriod.get(period.id) ?? [];
@@ -670,7 +568,7 @@ export function Kpis() {
           periodId: period.id,
           label: new Intl.DateTimeFormat("pt-BR", { month: "short" })
             .format(new Date(period.end_date + "T00:00:00")).replace(".", ""),
-          rate: attendance.expected > 0 ? attendance.absenceMinutes / attendance.expected * 100 : 0,
+          rate: calculateAbsenteeismRate(attendance.expected, attendance.absenceMinutes),
           expected: attendance.expected,
           lost: attendance.absenceMinutes,
           debits: attendance.debitMinutes,
@@ -765,7 +663,7 @@ export function Kpis() {
     })();
   }, [periods, employees, appliedYear, appliedMonth, appliedDepartment, appliedEmployees, appliedCompanyFilter]);
 
-  const absenteeismRate = metrics.expected > 0 ? (metrics.absenceMinutes / metrics.expected) * 100 : 0;
+  const absenteeismRate = calculateAbsenteeismRate(metrics.expected, metrics.absenceMinutes);
   const selectedContributors = (key: ContributorKey) => monthlyOvertime.flatMap(row => row.contributors[key] ?? []);
   const showMonth = (title: string, key: ContributorKey, row: MonthlyKpi) =>
     chart.show(`${title} · ${row.label}/${appliedYear}`, row.contributors[key] ?? []);
