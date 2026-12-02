@@ -1,6 +1,7 @@
 import { ArrowLeft, Users, Clock3, CalendarX2, Percent, UserMinus, Info, WalletCards, FileText, TrendingUp, AlertTriangle } from "lucide-react";
 import { ChartEmployeesDialog, useChartEmployees, type ChartEmployee } from "@/components/chart-employees-dialog";
 import { Card } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAttendanceCertificates } from "@/lib/attendance-certificates";
@@ -163,9 +164,8 @@ export function Kpis() {
   const [activeSection, setActiveSection] = useState<"absenteismo" | "horas-extras" | "turnover" | "demograficos" | "salariais">("absenteismo");
   const [overtimeEmployees, setOvertimeEmployees] = useState<OvertimeEmployee[]>([]);
   const [source, setSource] = useState("");
-  const [peopleLink, setPeopleLink] = useState<"clt" | "pj">("clt");
+  const [includePj, setIncludePj] = useState(false);
   const supportsPj = activeSection === "demograficos" || activeSection === "salariais";
-  const showPj = supportsPj && peopleLink === "pj";
   const [bankBalance, setBankBalance] = useState<number | "loading" | "error" | null>("loading");
   const [isCalculating, setIsCalculating] = useState(false);
   const [isLoadingPage, setIsLoadingPage] = useState(true);
@@ -799,19 +799,17 @@ export function Kpis() {
             <div>
               <h1 id="kpis-page-title" style={{ color: "#ffffff", WebkitTextFillColor: "#ffffff" }} className="!text-white font-display text-[clamp(27px,3vw,36px)] font-semibold leading-[1.08] tracking-[-0.045em]">KPIs de RH e DP</h1>
               <p className="mt-2 text-[13px] leading-5 text-slate-200">
-                {showPj ? "Prestadores PJ · Dados atuais do cadastro" : <>
-                  {periodLabel || "Selecione os filtros para analisar os indicadores."}
-                  <span className="mx-2 text-[var(--kpi-border)]">·</span>
-                  {appliedMonth === "todos" ? "Todos os meses" : "Competência selecionada"}
-                  <span className="mx-2 text-[var(--kpi-border)]">·</span>
-                  {appliedCompanyFilter ? "Empresa filtrada" : "Todas as empresas"}
-                </>}
+                {periodLabel || "Selecione os filtros para analisar os indicadores."}
+                <span className="mx-2 text-[var(--kpi-border)]">·</span>
+                {appliedMonth === "todos" ? "Todos os meses" : "Competência selecionada"}
+                <span className="mx-2 text-[var(--kpi-border)]">·</span>
+                {appliedCompanyFilter ? "Empresa filtrada" : "Todas as empresas"}
               </p>
             </div>
-            {!showPj && <p className="pb-0.5 text-[12px] font-medium tabular-nums text-slate-200">Dados da seleção aplicada</p>}
+            <p className="pb-0.5 text-[12px] font-medium tabular-nums text-slate-200">{supportsPj ? "Indicadores CLT da seleção aplicada" : "Dados da seleção aplicada"}</p>
           </div>
 
-        {!showPj && <section className="mt-6 rounded-xl border border-white/15 bg-white/[0.08] px-4 py-4 backdrop-blur-sm sm:px-5" aria-label="Indicadores principais">
+        <section className="mt-6 rounded-xl border border-white/15 bg-white/[0.08] px-4 py-4 backdrop-blur-sm sm:px-5" aria-label="Indicadores principais">
           {isCalculating || isLoadingPage ? (
             <div className="kpi-band" aria-label="Carregando indicadores" aria-live="polite">
               {(["principal", "secundario-1", "secundario-2", "secundario-3"]).map((key, index) => (
@@ -846,13 +844,13 @@ export function Kpis() {
             </div>
           )}
           <p className="mt-2 text-[11px] leading-4 text-[var(--kpi-text-muted)]">As faixas de atenção são provisórias e visuais; não alteram os cálculos nem os dados.</p>
-        </section>}
+        </section>
 
         </section>
 
-        {!showPj && <div className="mt-3 flex min-h-7 items-center justify-end gap-2 text-[12px] text-[var(--kpi-text-muted)]" aria-live="polite">
+        <div className="mt-3 flex min-h-7 items-center justify-end gap-2 text-[12px] text-[var(--kpi-text-muted)]" aria-live="polite">
           {isCalculating || isLoadingPage ? <><span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-[var(--kpi-border)] border-t-[var(--kpi-accent)]" /> Atualizando indicadores para os filtros selecionados</> : <span>Indicadores atualizados para os filtros aplicados</span>}
-        </div>}
+        </div>
 
         <section className="mt-7" aria-label="Navegação e filtros dos indicadores">
           <div role="tablist" aria-label="Categorias de KPIs" className="flex flex-wrap items-center gap-x-1 border-b border-[var(--kpi-border)]">
@@ -890,14 +888,12 @@ export function Kpis() {
           </div>
 
           {supportsPj && (
-            <div role="group" aria-label="Vínculo" className="mt-4 flex flex-wrap gap-2">
-              <button type="button" aria-pressed={peopleLink === "clt"} onClick={() => setPeopleLink("clt")}
-                className={`rounded-md border px-3 py-2 text-sm font-semibold ${peopleLink === "clt" ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"}`}>Funcionários CLT</button>
-              <button type="button" aria-pressed={peopleLink === "pj"} onClick={() => setPeopleLink("pj")}
-                className={`rounded-md border px-3 py-2 text-sm font-semibold ${peopleLink === "pj" ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"}`}>Prestadores PJ</button>
-            </div>
+            <label className="mt-4 inline-flex min-h-10 cursor-pointer items-center gap-3 rounded-md border bg-card px-3 text-sm font-semibold">
+              <Switch checked={includePj} onCheckedChange={setIncludePj} aria-label="Considerar PJ" />
+              Considerar PJ
+            </label>
           )}
-          {!showPj && <div className="mt-4 border-y border-[var(--kpi-border)] bg-[var(--kpi-surface)] px-3 py-4 sm:px-4">
+          <div className="mt-4 border-y border-[var(--kpi-border)] bg-[var(--kpi-surface)] px-3 py-4 sm:px-4">
             <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2 lg:grid-cols-3 lg:items-end 2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.62fr)_minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1.55fr)_auto]">
               <label className="dp-filter-label">
                 <span>Empresa</span>
@@ -969,16 +965,12 @@ export function Kpis() {
                 {isCalculating ? <><span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> Atualizando…</> : "Atualizar KPIs"}
               </button>
             </div>
-          </div>}
+          </div>
         </section>
 
-        {showPj && (
-          <section id={`kpi-panel-${activeSection}`} role="tabpanel" aria-labelledby={`kpi-tab-${activeSection}`} tabIndex={0} className="mt-6">
-            <PjKpis financial={activeSection === "salariais"} canSeeValues={role === "administrador"} initialCompany={appliedCompanyFilter} />
-          </section>
-        )}
-        {!showPj && activeSection === "demograficos" && (
+        {activeSection === "demograficos" && (
           <section id="kpi-panel-demograficos" role="tabpanel" aria-labelledby="kpi-tab-demograficos" tabIndex={0} className="mt-6 space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kpi-accent)]">
+            {includePj && <PjKpis financial={false} canSeeValues={role === "administrador"} company={appliedCompanyFilter} />}
             {(() => {
               const base = employees.filter(e => (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) && employeeMatches(e, appliedEmployees, appliedDepartment) && (demographicStatusFilter === "todos" || (demographicStatusFilter === "ativos" ? (!e.terminationDate && ["ativo","active"].includes((e.status || "").toLowerCase())) : (Boolean(e.terminationDate) || ["inativo","inactive"].includes((e.status || "").toLowerCase())))));
               const today = new Date();
@@ -1130,8 +1122,9 @@ export function Kpis() {
           </section>
         )}
 
-        {!showPj && activeSection === "salariais" && (
+        {activeSection === "salariais" && (
           <section id="kpi-panel-salariais" role="tabpanel" aria-labelledby="kpi-tab-salariais" tabIndex={0} className="mt-6 space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kpi-accent)]">
+            {includePj && <PjKpis financial={true} canSeeValues={role === "administrador"} company={appliedCompanyFilter} />}
             {(() => {
               const base = employees.filter(e => (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) && employeeMatches(e, appliedEmployees, appliedDepartment) && (salaryStatusFilter === "todos" || (salaryStatusFilter === "ativos" ? (!e.terminationDate && ["ativo","active"].includes((e.status || "").toLowerCase())) : (Boolean(e.terminationDate) || ["inativo","inactive"].includes((e.status || "").toLowerCase())))));
               const salaries = base.filter(e => e.salary != null && e.salary > 0).map(e => ({...e, salary: Number(e.salary)}));

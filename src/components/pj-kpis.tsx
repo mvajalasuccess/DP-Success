@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { ChartEmployeesDialog, useChartEmployees } from "@/components/chart-employees-dialog";
-import { CompanyFilter } from "@/components/company-filter";
 import { fetchAllRows } from "@/lib/api/paginated-rows";
 import { isPjActive, pjAge, pjContractAmounts, pjTenureYears, type PjRosterRow } from "@/lib/pj-kpis";
 import { todayInSaoPaulo } from "@/lib/period-schedule";
@@ -27,21 +26,20 @@ function ageGroup(person: Person, today: string) {
   return "55 anos ou mais";
 }
 
-export function PjKpis({ financial, canSeeValues, initialCompany }: {
+export function PjKpis({ financial, canSeeValues, company }: {
   financial: boolean;
   canSeeValues: boolean;
-  initialCompany: string;
+  company: string;
 }) {
   if (financial && !canSeeValues) {
     return <Card className="p-5 text-sm text-muted-foreground">Os valores dos contratos PJ estão disponíveis para administradores.</Card>;
   }
-  return <PjIndicators key={financial ? "financial" : "demographic"} financial={financial} initialCompany={initialCompany} />;
+  return <PjIndicators key={`${financial}-${company}`} financial={financial} company={company} />;
 }
 
-function PjIndicators({ financial, initialCompany }: { financial: boolean; initialCompany: string }) {
+function PjIndicators({ financial, company }: { financial: boolean; company: string }) {
   const chart = useChartEmployees();
   const [people, setPeople] = useState<Person[]>([]);
-  const [company, setCompany] = useState(initialCompany);
   const [status, setStatus] = useState<Status>("ativo");
   const [activity, setActivity] = useState("");
   const [personId, setPersonId] = useState("");
@@ -154,8 +152,7 @@ function PjIndicators({ financial, initialCompany }: { financial: boolean; initi
           {financial ? "Valores mensais atuais cadastrados em Funcionários → Prestadores PJ." : "Idade e tempo de prestação calculados a partir das datas cadastradas."}
         </p>
       </div>
-      <Card className="grid gap-4 p-4 sm:grid-cols-2 xl:grid-cols-4">
-        <label className="dp-filter-label"><span>Empresa</span><CompanyFilter value={company} onChange={value => { setCompany(value); setActivity(""); setPersonId(""); }} /></label>
+      <Card className="grid gap-4 p-4 sm:grid-cols-3">
         <label className="dp-filter-label"><span>Situação</span>
           <select className="dp-filter-control dp-filter-select" value={status} onChange={event => { setStatus(event.target.value as Status); setActivity(""); setPersonId(""); }}>
             <option value="ativo">Ativos</option><option value="inativo">Inativos</option><option value="todos">Todos</option>
