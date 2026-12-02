@@ -925,8 +925,17 @@ export function Kpis() {
           </div>
 
           {supportsPj && (
-            <label className="mt-4 inline-flex min-h-10 cursor-pointer items-center gap-3 rounded-md border bg-card px-3 text-sm font-semibold">
-              <Switch checked={includePj} onCheckedChange={checked => { chart.close(); setIncludePj(checked); }} aria-label="Considerar PJ" />
+            <label className={`mt-4 inline-flex min-h-10 cursor-pointer items-center gap-3 rounded-md border px-3 text-sm font-semibold transition-colors ${
+              includePj
+                ? "border-emerald-600/40 bg-emerald-50 text-emerald-900 dark:border-emerald-400/40 dark:bg-emerald-950 dark:text-emerald-200"
+                : "border-border bg-muted text-muted-foreground"
+            }`}>
+              <Switch
+                checked={includePj}
+                onCheckedChange={checked => { chart.close(); setIncludePj(checked); }}
+                aria-label="Considerar PJ"
+                className="data-[state=checked]:bg-emerald-600 data-[state=unchecked]:bg-slate-500"
+              />
               Considerar PJ
             </label>
           )}
