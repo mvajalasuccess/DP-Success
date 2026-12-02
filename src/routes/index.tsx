@@ -497,7 +497,7 @@ function DashboardHome() {
   const [loadingAttendance, setLoadingAttendance] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [bankTotals, setBankTotals] = useState<{ bankBalance: number; payableBalance: number } | "loading" | "error" | null>("loading");
-  const [metrics, setMetrics] = useState({ periodId: "", expected: 0, allowances: 0, employees: 0, overtime: 0, absenceDays: 0, certificates: 0, absenteeism: 0, turnover: 0, admissions: 0, terminations: 0, period: "Nenhuma competência" });
+  const [metrics, setMetrics] = useState({ periodId: "", expected: 0, allowances: 0, employees: 0, absenceDays: 0, certificates: 0, absenteeism: 0, turnover: 0, admissions: 0, terminations: 0, period: "Nenhuma competência" });
   const [departments, setDepartments] = useState<Array<{ name: string; minutes: number; contributors: ChartEmployee[] }>>([]);
   const [individualDebits, setIndividualDebits] = useState<Array<ChartEmployee & { minutes: number }>>([]);
   const [occurrenceHours, setOccurrenceHours] = useState<Array<{ name: string; minutes: number; contributors: ChartEmployee[] }>>([]);
@@ -656,7 +656,6 @@ function DashboardHome() {
           : composeMinutes(overtimeByEmployee.get(id) ?? [], []);
         return { id, minutes: overtimeMinutes(composition) };
       });
-      const overtime = overtimeByPerson.reduce((sum, row) => sum + row.minutes, 0);
 
       const periodId = competence?.id ?? null;
       const currentOccurrences = occurrences.filter((x: any) => periodId && x.period_id === periodId && activeEmployeeIds.has(x.employee_id));
@@ -747,7 +746,6 @@ function DashboardHome() {
         : employees.length;
       setMetrics({
         employees: employees.length,
-        overtime,
         periodId: competence?.id ?? "",
         absenceDays: totals.absenceDays,
         certificates: certificateRows.length,
@@ -926,6 +924,7 @@ function DashboardHome() {
     });
   }
 
+  const departmentOvertimeTotal = departments.reduce((sum, department) => sum + department.minutes, 0);
   const cards = [
     ["Funcionários ativos", String(metrics.employees), UsersRound, "ativos na competência"],
     ["Absenteísmo", metrics.expected > 0 ? formatPercentage(metrics.absenteeism) : "Sem dados", CalendarX, `${minutesToHours(metrics.allowances)} de abonos`],
@@ -1155,10 +1154,9 @@ function DashboardHome() {
             <Card className="flex h-[390px] min-h-0 flex-col p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-primary">Visão rápida</p>
               <h2 className="mt-1 text-xl font-bold">Horas extras por departamento</h2>
-              <p className="mt-1 text-xs text-muted-foreground">Total de horas extras da competência · {minutesToHours(metrics.overtime)}</p>
               <div className="mt-5 min-h-0 flex-1 space-y-3 overflow-y-auto pr-2">
                 {departments.map(d => {
-                  const total = Math.max(metrics.overtime, 1);
+                  const total = Math.max(departmentOvertimeTotal, 1);
                   const width = Math.min(100, (d.minutes / total) * 100);
                   return (
                     <button type="button" key={d.name} onClick={() => chart.show(`Horas extras · ${d.name}`, d.contributors)} className="block w-full rounded text-left hover:bg-muted/40">
@@ -1173,6 +1171,10 @@ function DashboardHome() {
                   );
                 })}
                 {!departments.length && <p className="py-6 text-sm text-muted-foreground">Nenhum departamento com horas extras registradas.</p>}
+              </div>
+              <div className="mt-4 flex items-center justify-between gap-3 border-t pt-3 text-sm">
+                <span className="font-medium">Total de horas extras</span>
+                <span className="font-bold tabular-nums">{loadingAttendance || loadError ? "—" : fmt(departmentOvertimeTotal)}</span>
               </div>
             </Card>
             <Card className="flex h-[390px] min-h-0 flex-col p-5">
