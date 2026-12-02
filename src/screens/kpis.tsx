@@ -184,11 +184,14 @@ export function Kpis() {
     setPjResult(null);
     if (!pjRequest) return;
     let current = true;
-    void fetchPjKpiPeople(pjToday, pjFinancial).then(({ people, valuesUnavailable }) => {
+    void fetchPjKpiPeople(pjToday, pjFinancial).then(({ people, valuesUnavailable, genderUnavailable }) => {
       if (current) setPjResult({
         request: pjRequest,
         people,
-        notice: valuesUnavailable ? "Os valores dos contratos PJ estão indisponíveis. Confira a migração e tente atualizar." : "",
+        notice: [
+          genderUnavailable && "O sexo dos prestadores PJ está indisponível. Confira a migração do cadastro PJ.",
+          valuesUnavailable && "Os valores dos contratos PJ estão indisponíveis. Confira a migração e tente atualizar.",
+        ].filter(Boolean).join(" "),
       });
     }).catch(() => {
       if (current) setPjResult({ request: pjRequest, people: [], notice: "Não foi possível carregar os prestadores PJ." });
@@ -777,9 +780,18 @@ export function Kpis() {
   const averageRemuneration = combinedSalary ? "Remuneração média" : "Salário médio";
   const combinedPeople = showPj ? "Pessoas" : "Funcionários";
   const tenureLabel = showPj ? "Tempo de vínculo" : "Tempo de empresa";
-  const normalizeKpiGender = (gender: unknown) => String(gender ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
-  const maleSalaryRows = salaryKpiRows.filter(e => ["m", "masculino", "masc", "homem", "male"].includes(normalizeKpiGender(e.gender)));
-  const femaleSalaryRows = salaryKpiRows.filter(e => ["f", "feminino", "fem", "mulher", "female"].includes(normalizeKpiGender(e.gender)));
+  const genderOf = (person: { gender: string | null }) => {
+    const gender = (person.gender ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+    if (["m", "masculino", "masc", "homem", "male"].includes(gender)) return "masculino";
+    if (["f", "feminino", "fem", "mulher", "female"].includes(gender)) return "feminino";
+    return gender === "outro" ? "outro" : "nao-informado";
+  };
+  const genderSeries = (person: { gender: string | null }) => {
+    const gender = genderOf(person);
+    return gender === "feminino" ? "Feminino" : gender === "masculino" ? "Masculino" : "Outro / não informado";
+  };
+  const maleSalaryRows = salaryKpiRows.filter(person => genderOf(person) === "masculino");
+  const femaleSalaryRows = salaryKpiRows.filter(person => genderOf(person) === "feminino");
   const kpiMoney = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const toneLabel = (tone: string) => tone === "critical" ? "Crítico" : tone === "warning" ? "Atenção" : "Dentro da faixa";
   const kpiItems: Array<{ label: string; value: string; support: string; tone: string; title: string; primary?: boolean; status?: string }> = activeSection === "demograficos"
@@ -1032,11 +1044,14 @@ export function Kpis() {
               const ageOf = (birth: string) => pjAge(birth, pjToday) ?? NaN;
               const ages = demographicAges;
               const tenure = demographicTenures;
-              const genderLabels = ["Feminino", "Masculino", "Outro", "Não informado"];
-              const genderColors = ["#ec4899", "#3b82f6", "#8b5cf6", "#94a3b8"];
-              const genderData = genderLabels.map((name, i) => {
-                const people = base.filter(e => i === 0 ? e.gender === "feminino" : i === 1 ? e.gender === "masculino" : i === 2 ? e.gender === "outro" : !e.gender || !["feminino", "masculino", "outro"].includes(e.gender));
-                return { name, people, value: people.length, fill: genderColors[i] };
+              const genderData = [
+                { gender: "feminino", name: "Feminino", fill: "#ec4899" },
+                { gender: "masculino", name: "Masculino", fill: "#3b82f6" },
+                { gender: "outro", name: "Outro", fill: "#8b5cf6" },
+                { gender: "nao-informado", name: "Não informado", fill: "#94a3b8" },
+              ].map(({ gender, name, fill }) => {
+                const people = base.filter(person => genderOf(person) === gender);
+                return { name, people, value: people.length, fill };
               }).filter(row => row.value > 0);
               const ageRanges = [
                 { faixa: "Até 25", min: 0, max: 25 },
@@ -1072,10 +1087,10 @@ export function Kpis() {
               }).sort((a, b) => b.total - a.total).filter((row, index) => index < 8 || row.people.some(person => person.isPj));
               const byGender = (people: typeof base) => {
                 const groups = {
-                  feminino: people.filter(e => ["feminino", "fem", "f", "mulher", "female"].includes(String(e.gender ?? "").toLowerCase())),
-                  masculino: people.filter(e => ["masculino", "masc", "m", "homem", "male"].includes(String(e.gender ?? "").toLowerCase())),
-                  outros: people.filter(e => String(e.gender ?? "").toLowerCase() === "outro"),
-                  prestadores: people.filter(e => e.isPj && !e.gender),
+                  feminino: people.filter(person => genderOf(person) === "feminino"),
+                  masculino: people.filter(person => genderOf(person) === "masculino"),
+                  outros: people.filter(person => genderOf(person) === "outro"),
+                  prestadores: people.filter(person => person.isPj && genderOf(person) === "nao-informado"),
                 };
                 return { groups, feminino: groups.feminino.length, masculino: groups.masculino.length, outros: groups.outros.length, prestadores: groups.prestadores.length };
               };
@@ -1088,8 +1103,7 @@ export function Kpis() {
                 const endDate = e.terminationDate || pjToday;
                 const years = Math.max(0, (new Date(endDate + "T00:00:00").getTime() - new Date(e.hireDate + "T00:00:00").getTime()) / 86400000 / 365.25);
                 if (!Number.isFinite(years)) return [];
-                const g = String(e.gender ?? "").toLowerCase();
-                const group = e.isPj ? "PJ" : ["feminino","fem","f","mulher","female"].includes(g) ? "Feminino" : ["masculino","masc","m","homem","male"].includes(g) ? "Masculino" : "Outro / não informado";
+                const group = genderSeries(e);
                 return [{ id: e.id, name: e.name, nome: e.name, idade: age, tempo: Number(years.toFixed(2)), sexo: group, setor: e.department || "Sem setor" }];
               });
               const tenureByAgeData = ageRanges.map(({ faixa, min, max }) => {
@@ -1103,7 +1117,6 @@ export function Kpis() {
                 { name: "Feminino", color: "#ec4899" },
                 { name: "Masculino", color: "#3b82f6" },
                 { name: "Outro / não informado", color: "#8b5cf6" },
-                ...(showPj ? [{ name: "PJ", color: "#0d9488" }] : []),
               ];
               return <>
                 <div className="mb-4"><p className="text-xs font-semibold uppercase tracking-wider text-primary">Perfil do quadro</p><h2 className="mt-1 text-2xl font-bold">Indicadores demográficos</h2><p className="mt-1 text-sm text-muted-foreground">Mostra a composição da equipe por sexo, faixa etária, tempo de empresa e setor.</p></div>
@@ -1129,7 +1142,7 @@ export function Kpis() {
                   </Card>
                 </div>
                 <div className="grid gap-4 xl:grid-cols-2">
-                  <Card className="p-5"><h3 className="font-bold">Faixa etária por sexo</h3><p className="text-xs text-muted-foreground">Compara quantos funcionários de cada sexo existem em cada faixa etária.</p>
+                  <Card className="p-5"><h3 className="font-bold">Faixa etária por sexo</h3><p className="text-xs text-muted-foreground">Considera pessoas com data de nascimento cadastrada.</p>
                     <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={genderByAgeData} margin={{top:12,right:8,left:-18,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="faixa" tick={{fontSize:10}}/><YAxis allowDecimals={false} tick={{fontSize:11}}/><Tooltip/><Legend/><Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · Feminino`, row.groups.feminino))} dataKey="feminino" name="Feminino" stackId="a" fill="#ec4899"/><Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · Masculino`, row.groups.masculino))} dataKey="masculino" name="Masculino" stackId="a" fill="#3b82f6"/><Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · Outro`, row.groups.outros))} dataKey="outros" name="Outro" stackId="a" fill="#8b5cf6"/>{showPj && <Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · PJ`, row.groups.prestadores))} dataKey="prestadores" name="PJ · Sexo não informado" stackId="a" fill="#0d9488"/>}</BarChart></ResponsiveContainer></div>
                   </Card>
                   <Card className="p-5"><h3 className="font-bold">Composição por sexo nos principais setores</h3><p className="text-xs text-muted-foreground">Compara os grupos nos setores com mais pessoas na seleção.</p>
@@ -1195,10 +1208,12 @@ export function Kpis() {
               const topSalaries = [...salaryPoints].sort((a,b) => b.salario - a.salario).slice(0,8);
               const bottomSalaries = [...salaryPoints].sort((a,b) => a.salario - b.salario).slice(0,8);
               const genderSalaryRows = [
-                { genero: "Feminino", valores: salaries.filter(e => ["feminino","fem","f","mulher","female"].includes(String(e.gender ?? "").toLowerCase())) },
-                { genero: "Masculino", valores: salaries.filter(e => ["masculino","masc","m","homem","male"].includes(String(e.gender ?? "").toLowerCase())) },
-                { genero: "Outro / não informado", valores: salaries.filter(e => (!e.isPj || e.gender === "outro") && !["feminino","fem","f","mulher","female","masculino","masc","m","homem","male"].includes(String(e.gender ?? "").toLowerCase())) },
-                ...(combinedSalary ? [{ genero: "PJ · Sexo não informado", valores: salaries.filter(e => e.isPj && !e.gender) }] : []),
+                { genero: "Feminino", valores: femaleSalaryRows },
+                { genero: "Masculino", valores: maleSalaryRows },
+                { genero: "Outro / não informado", valores: salaries.filter(person =>
+                  genderOf(person) === "outro" || (!person.isPj && genderOf(person) === "nao-informado")
+                ) },
+                ...(combinedSalary ? [{ genero: "PJ · Sexo não informado", valores: salaries.filter(person => person.isPj && genderOf(person) === "nao-informado") }] : []),
               ].map(g => ({ genero: g.genero, people: g.valores, quantidade: g.valores.length, media: g.valores.length ? g.valores.reduce((sum,e)=>sum+(e.salary||0),0)/g.valores.length : 0, folha: g.valores.reduce((sum,e)=>sum+(e.salary||0),0) }));
               const salaryRangeGenderData = [
                 { faixa: "Até R$ 2 mil", min: 0, max: 2000 },
@@ -1210,8 +1225,8 @@ export function Kpis() {
                 const inRange = (e: { salary: number }) => (min === 0 ? e.salary >= 0 : e.salary > min) && e.salary <= max;
                 const women = (genderSalaryRows[0]?.people ?? []).filter(inRange);
                 const men = (genderSalaryRows[1]?.people ?? []).filter(inRange);
-                const prestadores = salaries.filter(e => e.isPj && !e.gender && inRange(e));
-                const outros = salaries.filter(e => e.isPj && e.gender === "outro" && inRange(e));
+                const prestadores = salaries.filter(e => e.isPj && genderOf(e) === "nao-informado" && inRange(e));
+                const outros = salaries.filter(e => e.isPj && genderOf(e) === "outro" && inRange(e));
                 return { faixa, women, men, prestadores, outros, feminino: women.length, masculino: men.length, pj: prestadores.length, outro: outros.length };
               });
               const salaryAgeData = [
@@ -1232,8 +1247,7 @@ export function Kpis() {
                 if (!e.hireDate) return [];
                 const endDate = e.terminationDate || pjToday;
                 const years = Math.max(0,(new Date(endDate+"T00:00:00").getTime()-new Date(e.hireDate+"T00:00:00").getTime())/86400000/365.25);
-                const gender = String(e.gender ?? "").toLowerCase();
-                const sexo = e.isPj ? "PJ" : ["feminino","fem","f","mulher","female"].includes(gender) ? "Feminino" : ["masculino","masc","m","homem","male"].includes(gender) ? "Masculino" : "Outro / não informado";
+                const sexo = genderSeries(e);
                 return Number.isFinite(years) ? [{ id:e.id, name:e.name, nome:e.name, tempo:Number(years.toFixed(2)), salario:Number(e.salary||0), sexo, setor:e.department||"Sem setor" }] : [];
               });
               const salaryColors = ["#06b6d4","#8b5cf6","#f97316","#22c55e","#ec4899"];
@@ -1274,7 +1288,7 @@ export function Kpis() {
                 </div>
                 <div className="grid gap-4 xl:grid-cols-2">
                   <Card className="p-5"><h3 className="font-bold">Remuneração × {tenureLabel.toLowerCase()}</h3><p className="text-xs text-muted-foreground">Cada ponto representa uma pessoa. Os eixos mostram o valor mensal e o tempo de vínculo.</p>
-                    <div className="mt-3 h-80"><ResponsiveContainer width="100%" height="100%"><ScatterChart margin={{top:12,right:16,bottom:18,left:8}}><CartesianGrid strokeDasharray="3 3"/><XAxis type="number" dataKey="tempo" name={tenureLabel} tick={{fontSize:10}} label={{value:`${tenureLabel} (anos)`,position:"insideBottom",offset:-12,fontSize:11}}/><YAxis type="number" dataKey="salario" name={remuneration} tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><ZAxis range={[55,55]}/><Tooltip formatter={(value:number,name:string)=>[name===remuneration?money(value):Number(value).toLocaleString("pt-BR",{maximumFractionDigits:1})+" anos",name]} labelFormatter={(_,payload)=>payload?.[0]?.payload?.nome || ""}/><Legend/><Scatter name="Feminino" data={salaryTenurePoints.filter(e=>e.sexo==="Feminino")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Feminino"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#ec4899"/><Scatter name="Masculino" data={salaryTenurePoints.filter(e=>e.sexo==="Masculino")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Masculino"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#3b82f6"/><Scatter name="Outro / não informado" data={salaryTenurePoints.filter(e=>e.sexo==="Outro / não informado")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Outro / não informado"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#8b5cf6"/>{combinedSalary && <Scatter name="PJ" data={salaryTenurePoints.filter(e=>e.sexo==="PJ")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="PJ"), row => chart.show("Remuneração e tempo de vínculo", [row]))} fill="#0d9488"/>}</ScatterChart></ResponsiveContainer></div>
+                    <div className="mt-3 h-80"><ResponsiveContainer width="100%" height="100%"><ScatterChart margin={{top:12,right:16,bottom:18,left:8}}><CartesianGrid strokeDasharray="3 3"/><XAxis type="number" dataKey="tempo" name={tenureLabel} tick={{fontSize:10}} label={{value:`${tenureLabel} (anos)`,position:"insideBottom",offset:-12,fontSize:11}}/><YAxis type="number" dataKey="salario" name={remuneration} tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><ZAxis range={[55,55]}/><Tooltip formatter={(value:number,name:string)=>[name===remuneration?money(value):Number(value).toLocaleString("pt-BR",{maximumFractionDigits:1})+" anos",name]} labelFormatter={(_,payload)=>payload?.[0]?.payload?.nome || ""}/><Legend/><Scatter name="Feminino" data={salaryTenurePoints.filter(e=>e.sexo==="Feminino")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Feminino"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#ec4899"/><Scatter name="Masculino" data={salaryTenurePoints.filter(e=>e.sexo==="Masculino")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Masculino"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#3b82f6"/><Scatter name="Outro / não informado" data={salaryTenurePoints.filter(e=>e.sexo==="Outro / não informado")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Outro / não informado"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#8b5cf6"/></ScatterChart></ResponsiveContainer></div>
                     <p className="text-xs text-muted-foreground">Usa o valor mensal cadastrado e o tempo desde o início do vínculo até hoje ou até o encerramento.</p>
                   </Card>
                   <Card className="p-5"><h3 className="font-bold">{averageRemuneration} por faixa etária</h3><p className="text-xs text-muted-foreground">Mostra a média dos valores mensais em cada faixa de idade.</p>

@@ -37,10 +37,11 @@ async function fetchPjRoster(today: string) {
   const roster = await fetchAllRows((from, to) => supabase.from("pj_people")
     .select(`${columns},gender`).lte("start_date", today).order("id").range(from, to));
   if (roster.error?.code === "42703" || roster.error?.code === "PGRST204") {
-    return fetchAllRows((from, to) => supabase.from("pj_people")
+    const fallback = await fetchAllRows((from, to) => supabase.from("pj_people")
       .select(columns).lte("start_date", today).order("id").range(from, to));
+    return { ...fallback, genderUnavailable: true };
   }
-  return roster;
+  return { ...roster, genderUnavailable: false };
 }
 
 export async function fetchPjKpiPeople(today: string, includeValues: boolean) {
@@ -75,5 +76,5 @@ export async function fetchPjKpiPeople(today: string, includeValues: boolean) {
     isPj: true as const,
   }));
 
-  return { people, valuesUnavailable: Boolean(contracts.error) };
+  return { people, valuesUnavailable: Boolean(contracts.error), genderUnavailable: roster.genderUnavailable };
 }
