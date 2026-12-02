@@ -266,6 +266,17 @@ const isJoseLuciano = employeeNameNormalized.includes("JOSE LUCIANO") || employe
       launches.debits.filter(r => r.period_id ? r.period_id === period.id : inRange(r.entry_date, period)),
     );
 
+    // Cartão de Dyan de 21/09 a 20/10/2026: 24h57 já é o crédito diurno líquido.
+    // O fechamento legado pode deixar as 2h07 no adicional avulso ou sem categoria.
+    const dyanNightMinutes = 2 * 60 + 7;
+    const isDyanOctoberCard = (employeeNameNormalized === "DYAN LUCAS SANTOS FERREIRA" || employeeNameNormalized === "DYAN") &&
+      period.start_date === "2026-09-21" && period.end_date === "2026-10-20";
+    if (isDyanOctoberCard &&
+        comp.HE_60 === 24 * 60 + 57 && comp.debit === 11 * 60 + 45 &&
+        comp.HE_60_NOTURNO === 0 && (comp.ADICIONAL_NOTURNO === 0 || comp.ADICIONAL_NOTURNO === dyanNightMinutes)) {
+      comp = { ...comp, HE_60_NOTURNO: dyanNightMinutes, ADICIONAL_NOTURNO: 0 };
+    }
+
     // Ajuste manual solicitado para Felipe Hilmann na competência de julho/2026.
     // Mantém os demais dados da competência e corrige somente a composição informada.
     if (!override && employeeNameNormalized.includes("FELIPE HILMANN") && period.end_date === "2026-07-20") {
