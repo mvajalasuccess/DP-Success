@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { getScreenIcon, ScreenBrand } from "@/components/screen-brand";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAttendanceCertificates } from "@/lib/attendance-certificates";
+import { DashboardDivergences } from "@/components/dashboard-divergences";
 import { CompanyFilter } from "@/components/company-filter";
 import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { PLANNING_PATH, PLANNING_SCREEN, planningPublicUrl } from "@/lib/planning-url";
@@ -164,7 +165,7 @@ function Dashboard() {
           <Suspense fallback={<div className="flex min-h-[60vh] items-center justify-center text-sm text-muted-foreground">Carregando tela...</div>}>
             {screen === "parametros" ? <Parametros readOnly={isConsulta} /> : screen === "ponto-avulso" ? <PontoAvulso canEdit={!isConsulta} /> : <Screen />}
           </Suspense>
-        ) : <DashboardHome />}
+        ) : <DashboardHome canManageDivergences={!isConsulta} />}
     </AppShell>
   );
 }
@@ -488,7 +489,7 @@ function EmployeeDonut({ label, slices, colors, onSelect }: {
   );
 }
 
-function DashboardHome() {
+function DashboardHome({ canManageDivergences }: { canManageDivergences: boolean }) {
   const chart = useChartEmployees();
   const navigate = useNavigate();
   const [companyFilter, setCompanyFilter] = useState("");
@@ -1118,6 +1119,8 @@ function DashboardHome() {
               </div>
             </Card>
           </section>
+
+          {canManageDivergences && <DashboardDivergences competence={metrics.periodId && !loadingAttendance ? metrics.period : ""} />}
 
           <section className="mt-6">
             <Card className="p-5">
