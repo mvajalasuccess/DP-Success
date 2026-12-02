@@ -32,17 +32,18 @@ export function ChartEmployeesDialog({ selection, close, personLabel = "funcion�
   close: () => void;
   personLabel?: "funcionário" | "prestador";
 }) {
+  const peopleLabel = selection?.employees.some(employee => employee.id.startsWith("pj:")) ? "pessoa" : personLabel;
   return (
     <Dialog open={selection !== null} onOpenChange={open => { if (!open) close(); }}>
       <DialogContent className="w-[calc(100%-2rem)] rounded-xl">
         <DialogHeader>
-          <DialogTitle className="pr-6">{personLabel === "prestador" ? "Prestadores no gráfico" : "Funcionários no gráfico"}</DialogTitle>
+          <DialogTitle className="pr-6">{peopleLabel === "pessoa" ? "Pessoas no gráfico" : peopleLabel === "prestador" ? "Prestadores no gráfico" : "Funcionários no gráfico"}</DialogTitle>
           <DialogDescription>{selection?.title}</DialogDescription>
         </DialogHeader>
         {selection?.employees.length ? (
           <>
             <p className="text-sm font-medium">
-              {selection.employees.length} {personLabel}{selection.employees.length === 1 ? "" : "s"}
+              {selection.employees.length} {peopleLabel}{selection.employees.length === 1 ? "" : "s"}
             </p>
             <ul className="max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
               {selection.employees.map(employee => (
@@ -54,7 +55,7 @@ export function ChartEmployeesDialog({ selection, close, personLabel = "funcion�
             </ul>
           </>
         ) : (
-          <p className="text-sm text-muted-foreground">Nenhum {personLabel} identificado para esta seleção.</p>
+          <p className="text-sm text-muted-foreground">Nenhum {peopleLabel} identificado para esta seleção.</p>
         )}
       </DialogContent>
     </Dialog>

@@ -5,7 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAttendanceCertificates } from "@/lib/attendance-certificates";
-import { PjKpis } from "@/components/pj-kpis";
+import { fetchPjKpiPeople, pjAge } from "@/lib/pj-kpis";
 import { CompanyFilter } from "@/components/company-filter";
 import { balancesByEmployees, periodForDate, periodRangeLabel, type Period } from "@/lib/dp-model";
 import { reconcilePdfCredits } from "@/lib/overtime-composition";
@@ -30,6 +30,7 @@ type Employee = {
   pensionAmount: number;
   workScheduleId: string | null;
   companyId: string | null;
+  isPj?: true;
 };
 
 type OvertimeEmployee = {
@@ -165,11 +166,38 @@ export function Kpis() {
   const [overtimeEmployees, setOvertimeEmployees] = useState<OvertimeEmployee[]>([]);
   const [source, setSource] = useState("");
   const [includePj, setIncludePj] = useState(false);
+  const [refreshToken, setRefreshToken] = useState(0);
   const supportsPj = activeSection === "demograficos" || activeSection === "salariais";
+  const canSeePjValues = role === "administrador";
+  const showPj = includePj && supportsPj;
+  const pjFinancial = activeSection === "salariais";
+  const pjToday = todayInSaoPaulo();
+  const pjRequest = showPj && role && (!pjFinancial || canSeePjValues)
+    ? `${role}:${activeSection}:${pjToday}:${appliedYear}:${appliedMonth}:${appliedCompanyFilter}:${refreshToken}` : null;
+  const [pjResult, setPjResult] = useState<{
+    request: string;
+    people: Awaited<ReturnType<typeof fetchPjKpiPeople>>["people"];
+    notice: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setPjResult(null);
+    if (!pjRequest) return;
+    let current = true;
+    void fetchPjKpiPeople(pjToday, pjFinancial).then(({ people, valuesUnavailable }) => {
+      if (current) setPjResult({
+        request: pjRequest,
+        people,
+        notice: valuesUnavailable ? "Os valores dos contratos PJ estão indisponíveis. Confira a migração e tente atualizar." : "",
+      });
+    }).catch(() => {
+      if (current) setPjResult({ request: pjRequest, people: [], notice: "Não foi possível carregar os prestadores PJ." });
+    });
+    return () => { current = false; };
+  }, [pjRequest, pjToday, pjFinancial]);
   const [bankBalance, setBankBalance] = useState<number | "loading" | "error" | null>("loading");
   const [isCalculating, setIsCalculating] = useState(false);
   const [isLoadingPage, setIsLoadingPage] = useState(true);
-  const [refreshToken, setRefreshToken] = useState(0);
   const [interjornadaStatus, setInterjornadaStatus] = useState<"ativo" | "inativo" | "todos">("todos");
   const [monthlyAbsenteeism, setMonthlyAbsenteeism] = useState<MonthlyKpi[]>([]);
   const [monthlyOvertime, setMonthlyOvertime] = useState<MonthlyKpi[]>([]);
@@ -712,44 +740,53 @@ export function Kpis() {
   ];
   const hasKpiData = metrics.expected > 0 || metrics.employees > 0 || metrics.admissions > 0 || metrics.terminations > 0;
 
-  const demographicKpiEmployees = employees.filter(e =>
+  const demographicCltEmployees = employees.filter(e =>
     (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) &&
     employeeMatches(e, appliedEmployees, appliedDepartment) &&
     (demographicStatusFilter === "todos" || (demographicStatusFilter === "ativos"
       ? (!e.terminationDate && ["ativo", "active"].includes((e.status || "").toLowerCase()))
       : (Boolean(e.terminationDate) || ["inativo", "inactive"].includes((e.status || "").toLowerCase()))))
   );
-  const demographicAges = demographicKpiEmployees.filter(e => e.birthDate).map(e => {
-    const birth = new Date(e.birthDate + "T00:00:00");
-    const today = new Date();
-    return today.getFullYear() - birth.getFullYear() - (today < new Date(today.getFullYear(), birth.getMonth(), birth.getDate()) ? 1 : 0);
-  }).filter(age => age >= 0 && age < 120);
-  const demographicTenures = demographicKpiEmployees.filter(e => e.hireDate).map(e => {
-    const today = new Date();
-    const end = new Date((e.terminationDate || today.toISOString().slice(0, 10)) + "T00:00:00");
-    const start = new Date(e.hireDate + "T00:00:00");
-    return Math.max(0, (end.getTime() - start.getTime()) / 86400000 / 365.25);
-  });
-  const salaryKpiEmployees = employees.filter(e =>
+  const salaryCltEmployees = employees.filter(e =>
     (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) &&
     employeeMatches(e, appliedEmployees, appliedDepartment) &&
     (salaryStatusFilter === "todos" || (salaryStatusFilter === "ativos"
       ? (!e.terminationDate && ["ativo", "active"].includes((e.status || "").toLowerCase()))
       : (Boolean(e.terminationDate) || ["inativo", "inactive"].includes((e.status || "").toLowerCase()))))
   );
-  const salaryKpiRows = salaryKpiEmployees.filter(e => e.salary != null && e.salary > 0);
+  const pjData = pjRequest && pjResult?.request === pjRequest ? pjResult : null;
+  const pjStatus = pjFinancial ? salaryStatusFilter : demographicStatusFilter;
+  const selectedPj = (pjData?.people ?? []).filter(person =>
+    (!appliedCompanyFilter || person.companyId === appliedCompanyFilter) &&
+    (appliedDepartment === "todos" || person.department === appliedDepartment) &&
+    (pjStatus === "todos" || person.active === (pjStatus === "ativos"))
+  );
+  const demographicKpiEmployees = [...demographicCltEmployees, ...(!pjFinancial ? selectedPj : [])];
+  const salaryKpiEmployees = [...salaryCltEmployees, ...(pjFinancial ? selectedPj : [])];
+  const demographicAges = demographicKpiEmployees.map(e => pjAge(e.birthDate, pjToday)).filter(age => age !== null);
+  const demographicTenures = demographicKpiEmployees.flatMap(e => {
+    if (!e.hireDate) return [];
+    const years = Math.max(0, (Date.parse(e.terminationDate ?? pjToday) - Date.parse(e.hireDate)) / 86400000 / 365.25);
+    return Number.isFinite(years) ? [years] : [];
+  });
+  const salaryKpiRows = salaryKpiEmployees
+    .filter(e => e.salary != null && (e.isPj ? e.salary >= 0 : e.salary > 0))
+    .map(e => ({ ...e, salary: Number(e.salary) }));
+  const combinedSalary = showPj && pjFinancial && canSeePjValues;
+  const remuneration = combinedSalary ? "Remuneração" : "Salário";
+  const averageRemuneration = combinedSalary ? "Remuneração média" : "Salário médio";
+  const combinedPeople = showPj ? "Pessoas" : "Funcionários";
+  const tenureLabel = showPj ? "Tempo de vínculo" : "Tempo de empresa";
   const normalizeKpiGender = (gender: unknown) => String(gender ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
   const maleSalaryRows = salaryKpiRows.filter(e => ["m", "masculino", "masc", "homem", "male"].includes(normalizeKpiGender(e.gender)));
   const femaleSalaryRows = salaryKpiRows.filter(e => ["f", "feminino", "fem", "mulher", "female"].includes(normalizeKpiGender(e.gender)));
-  const salaryKpiTotal = salaryKpiRows.reduce((sum, e) => sum + Number(e.salary || 0), 0);
-  const pensionKpiEmployees = salaryKpiEmployees.filter(e => e.pensionAmount > 0);
   const kpiMoney = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const toneLabel = (tone: string) => tone === "critical" ? "Crítico" : tone === "warning" ? "Atenção" : "Dentro da faixa";
   const kpiItems: Array<{ label: string; value: string; support: string; tone: string; title: string; primary?: boolean; status?: string }> = activeSection === "demograficos"
     ? [
-        { label: "Funcionários na seleção", value: String(demographicKpiEmployees.length), support: "Total de pessoas que atendem aos filtros desta seção", tone: "neutral", title: "Quantidade de funcionários na seleção demográfica.", primary: true },
+        { label: `${combinedPeople} na seleção`, value: String(demographicKpiEmployees.length), support: "Total de pessoas que atendem aos filtros desta seção", tone: "neutral", title: "Quantidade de pessoas na seleção demográfica.", primary: true },
         { label: "Idade média", value: demographicAges.length ? (demographicAges.reduce((sum, age) => sum + age, 0) / demographicAges.length).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " anos" : "Sem dados", support: `Média das idades de ${demographicAges.length} funcionários com data de nascimento válida`, tone: "neutral", title: "Idade média calculada a partir das datas de nascimento." },
-        { label: "Tempo médio de empresa", value: demographicTenures.length ? (demographicTenures.reduce((sum, years) => sum + years, 0) / demographicTenures.length).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " anos" : "Sem dados", support: `Tempo médio desde a admissão, com base em ${demographicTenures.length} cadastros`, tone: "neutral", title: "Tempo médio desde a admissão até hoje ou desligamento." },
+        { label: showPj ? "Tempo médio de vínculo" : "Tempo médio de empresa", value: demographicTenures.length ? (demographicTenures.reduce((sum, years) => sum + years, 0) / demographicTenures.length).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " anos" : "Sem dados", support: `Tempo médio desde a admissão, com base em ${demographicTenures.length} cadastros`, tone: "neutral", title: "Tempo médio desde a admissão até hoje ou desligamento." },
         { label: "Nascimento preenchido", value: demographicKpiEmployees.length ? Math.round(demographicAges.length / demographicKpiEmployees.length * 100) + "%" : "0%", support: "Parcela da equipe com data de nascimento válida", tone: "neutral", title: "Percentual de funcionários com data de nascimento válida." },
       ]
     : activeSection === "salariais"
@@ -806,7 +843,7 @@ export function Kpis() {
                 {appliedCompanyFilter ? "Empresa filtrada" : "Todas as empresas"}
               </p>
             </div>
-            <p className="pb-0.5 text-[12px] font-medium tabular-nums text-slate-200">{supportsPj ? "Indicadores CLT da seleção aplicada" : "Dados da seleção aplicada"}</p>
+            <p className="pb-0.5 text-[12px] font-medium tabular-nums text-slate-200">Dados da seleção aplicada</p>
           </div>
 
         <section className="mt-6 rounded-xl border border-white/15 bg-white/[0.08] px-4 py-4 backdrop-blur-sm sm:px-5" aria-label="Indicadores principais">
@@ -826,7 +863,7 @@ export function Kpis() {
               <p className="mt-1 break-words text-[13px] text-[var(--kpi-text)]">{error}</p>
               <p className="mt-2 text-[12px] text-[var(--kpi-text-muted)]">Confira os filtros e tente atualizar novamente. Os cálculos não foram alterados.</p>
             </div>
-          ) : !hasKpiData ? (
+          ) : !(hasKpiData || (activeSection === "demograficos" && demographicKpiEmployees.length > 0) || (activeSection === "salariais" && salaryKpiRows.length > 0)) ? (
             <div className="border-y border-[var(--kpi-border)] bg-[var(--kpi-surface)] px-5 py-7" role="status">
               <p className="text-sm font-semibold text-[var(--kpi-text)]">Sem dados para a seleção</p>
               <p className="mt-1 text-[13px] text-[var(--kpi-text-muted)]">Escolha outro ano, mês ou conjunto de filtros e clique em “Atualizar KPIs”.</p>
@@ -889,7 +926,7 @@ export function Kpis() {
 
           {supportsPj && (
             <label className="mt-4 inline-flex min-h-10 cursor-pointer items-center gap-3 rounded-md border bg-card px-3 text-sm font-semibold">
-              <Switch checked={includePj} onCheckedChange={setIncludePj} aria-label="Considerar PJ" />
+              <Switch checked={includePj} onCheckedChange={checked => { chart.close(); setIncludePj(checked); }} aria-label="Considerar PJ" />
               Considerar PJ
             </label>
           )}
@@ -968,15 +1005,24 @@ export function Kpis() {
           </div>
         </section>
 
+        {showPj && (
+          <p role="status" className="mt-4 text-sm text-muted-foreground">
+            {pjFinancial && role && !canSeePjValues ? "Os valores dos contratos PJ estão disponíveis para administradores."
+              : !pjData ? "Carregando dados dos prestadores PJ…"
+              : pjData.notice || (!selectedPj.length ? "Nenhum prestador PJ corresponde aos filtros aplicados."
+              : pjFinancial && selectedPj.some(person => person.salary === null)
+                ? "Os gráficos incluem os contratos PJ com valor mensal cadastrado."
+                : "Os prestadores PJ aparecem identificados nas listas dos gráficos.")}
+          </p>
+        )}
+
         {activeSection === "demograficos" && (
           <section id="kpi-panel-demograficos" role="tabpanel" aria-labelledby="kpi-tab-demograficos" tabIndex={0} className="mt-6 space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kpi-accent)]">
-            {includePj && <PjKpis financial={false} canSeeValues={role === "administrador"} company={appliedCompanyFilter} />}
             {(() => {
-              const base = employees.filter(e => (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) && employeeMatches(e, appliedEmployees, appliedDepartment) && (demographicStatusFilter === "todos" || (demographicStatusFilter === "ativos" ? (!e.terminationDate && ["ativo","active"].includes((e.status || "").toLowerCase())) : (Boolean(e.terminationDate) || ["inativo","inactive"].includes((e.status || "").toLowerCase())))));
-              const today = new Date();
-              const ageOf = (birth: string) => { const d = new Date(birth + "T00:00:00"); return today.getFullYear() - d.getFullYear() - (today < new Date(today.getFullYear(), d.getMonth(), d.getDate()) ? 1 : 0); };
-              const ages = base.filter(e => e.birthDate).map(e => ageOf(e.birthDate as string)).filter(n => n >= 0 && n < 120);
-              const tenure = base.filter(e => e.hireDate).map(e => Math.max(0, ((new Date((e.terminationDate || today.toISOString().slice(0,10)) + "T00:00:00").getTime() - new Date((e.hireDate as string) + "T00:00:00").getTime()) / 86400000) / 365.25));
+              const base = demographicKpiEmployees;
+              const ageOf = (birth: string) => pjAge(birth, pjToday) ?? NaN;
+              const ages = demographicAges;
+              const tenure = demographicTenures;
               const genderLabels = ["Feminino", "Masculino", "Outro", "Não informado"];
               const genderColors = ["#ec4899", "#3b82f6", "#8b5cf6", "#94a3b8"];
               const genderData = genderLabels.map((name, i) => {
@@ -1005,7 +1051,7 @@ export function Kpis() {
               ].map(({ faixa, min, max }) => {
                 const people = base.filter(e => {
                   if (!e.hireDate) return false;
-                  const end = new Date((e.terminationDate || today.toISOString().slice(0, 10)) + "T00:00:00");
+                  const end = new Date((e.terminationDate || pjToday) + "T00:00:00");
                   const years = Math.max(0, (end.getTime() - new Date(e.hireDate + "T00:00:00").getTime()) / 86400000 / 365.25);
                   return years >= min && years < max;
                 });
@@ -1014,26 +1060,27 @@ export function Kpis() {
               const deptData = [...new Set(base.map(e => e.department || "Sem setor"))].map(setor => {
                 const people = base.filter(e => (e.department || "Sem setor") === setor);
                 return { setor, people, total: people.length };
-              }).sort((a, b) => b.total - a.total).slice(0, 8);
-              const byGender = (people: Employee[]) => {
+              }).sort((a, b) => b.total - a.total).filter((row, index) => index < 8 || row.people.some(person => person.isPj));
+              const byGender = (people: typeof base) => {
                 const groups = {
                   feminino: people.filter(e => ["feminino", "fem", "f", "mulher", "female"].includes(String(e.gender ?? "").toLowerCase())),
                   masculino: people.filter(e => ["masculino", "masc", "m", "homem", "male"].includes(String(e.gender ?? "").toLowerCase())),
                   outros: people.filter(e => String(e.gender ?? "").toLowerCase() === "outro"),
+                  prestadores: people.filter(e => e.isPj),
                 };
-                return { groups, feminino: groups.feminino.length, masculino: groups.masculino.length, outros: groups.outros.length };
+                return { groups, feminino: groups.feminino.length, masculino: groups.masculino.length, outros: groups.outros.length, prestadores: groups.prestadores.length };
               };
               const genderByAgeData = ageData.map(row => ({ faixa: row.faixa, ...byGender(row.people) }));
               const deptGenderData = deptData.map(row => ({ setor: row.setor, ...byGender(row.people) }));
               const ageTenurePoints = base.flatMap(e => {
                 if (!e.birthDate || !e.hireDate) return [];
                 const age = ageOf(e.birthDate);
-                if (age < 0 || age >= 120) return [];
-                const endDate = e.terminationDate || today.toISOString().slice(0,10);
+                if (!Number.isFinite(age)) return [];
+                const endDate = e.terminationDate || pjToday;
                 const years = Math.max(0, (new Date(endDate + "T00:00:00").getTime() - new Date(e.hireDate + "T00:00:00").getTime()) / 86400000 / 365.25);
                 if (!Number.isFinite(years)) return [];
                 const g = String(e.gender ?? "").toLowerCase();
-                const group = ["feminino","fem","f","mulher","female"].includes(g) ? "Feminino" : ["masculino","masc","m","homem","male"].includes(g) ? "Masculino" : "Outro / não informado";
+                const group = e.isPj ? "PJ" : ["feminino","fem","f","mulher","female"].includes(g) ? "Feminino" : ["masculino","masc","m","homem","male"].includes(g) ? "Masculino" : "Outro / não informado";
                 return [{ id: e.id, name: e.name, nome: e.name, idade: age, tempo: Number(years.toFixed(2)), sexo: group, setor: e.department || "Sem setor" }];
               });
               const tenureByAgeData = ageRanges.map(({ faixa, min, max }) => {
@@ -1047,14 +1094,15 @@ export function Kpis() {
                 { name: "Feminino", color: "#ec4899" },
                 { name: "Masculino", color: "#3b82f6" },
                 { name: "Outro / não informado", color: "#8b5cf6" },
+                ...(showPj ? [{ name: "PJ", color: "#0d9488" }] : []),
               ];
               return <>
                 <div className="mb-4"><p className="text-xs font-semibold uppercase tracking-wider text-primary">Perfil do quadro</p><h2 className="mt-1 text-2xl font-bold">Indicadores demográficos</h2><p className="mt-1 text-sm text-muted-foreground">Mostra a composição da equipe por sexo, faixa etária, tempo de empresa e setor.</p></div>
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3"><div><p className="text-sm font-semibold">Situação dos funcionários</p><p className="text-xs text-muted-foreground">Filtra todos os indicadores e gráficos desta seção.</p></div><select aria-label="Filtrar situação dos funcionários nos indicadores demográficos" className="dp-filter-control dp-filter-select dp-filter-compact" value={demographicStatusFilter} onChange={e => setDemographicStatusFilter(e.target.value as "todos" | "ativos" | "inativos")}><option value="ativos">Ativos</option><option value="inativos">Inativos</option><option value="todos">Todos</option></select></div>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3"><div><p className="text-sm font-semibold">Situação</p><p className="text-xs text-muted-foreground">Filtra todos os indicadores e gráficos desta seção.</p></div><select aria-label="Filtrar situação nos indicadores demográficos" className="dp-filter-control dp-filter-select dp-filter-compact" value={demographicStatusFilter} onChange={e => setDemographicStatusFilter(e.target.value as "todos" | "ativos" | "inativos")}><option value="ativos">Ativos</option><option value="inativos">Inativos</option><option value="todos">Todos</option></select></div>
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  <Card className="border-pink-200 bg-gradient-to-br from-pink-50 to-background p-5 dark:from-pink-950/30"><p className="text-sm text-muted-foreground">Funcionários na seleção</p><p className="mt-2 text-3xl font-bold">{base.length}</p><p className="mt-1 text-xs text-muted-foreground">Pessoas incluídas pelos filtros desta seção.</p></Card>
+                  <Card className="border-pink-200 bg-gradient-to-br from-pink-50 to-background p-5 dark:from-pink-950/30"><p className="text-sm text-muted-foreground">{combinedPeople} na seleção</p><p className="mt-2 text-3xl font-bold">{base.length}</p><p className="mt-1 text-xs text-muted-foreground">Pessoas incluídas pelos filtros desta seção.</p></Card>
                   <Card className="border-violet-200 bg-gradient-to-br from-violet-50 to-background p-5 dark:from-violet-950/30"><p className="text-sm text-muted-foreground">Idade média</p><p className="mt-2 text-3xl font-bold">{ages.length ? ageAverage.toLocaleString("pt-BR",{maximumFractionDigits:1})+" anos" : "Sem dados"}</p><p className="mt-1 text-xs text-muted-foreground">Média das idades de {ages.length} pessoas com data de nascimento válida.</p></Card>
-                  <Card className="border-sky-200 bg-gradient-to-br from-sky-50 to-background p-5 dark:from-sky-950/30"><p className="text-sm text-muted-foreground">Tempo médio de empresa</p><p className="mt-2 text-3xl font-bold">{tenure.length ? tenureAverage.toLocaleString("pt-BR",{maximumFractionDigits:1})+" anos" : "Sem dados"}</p><p className="mt-1 text-xs text-muted-foreground">Tempo médio desde a admissão, com base em {tenure.length} cadastros.</p></Card>
+                  <Card className="border-sky-200 bg-gradient-to-br from-sky-50 to-background p-5 dark:from-sky-950/30"><p className="text-sm text-muted-foreground">{showPj ? "Tempo médio de vínculo" : "Tempo médio de empresa"}</p><p className="mt-2 text-3xl font-bold">{tenure.length ? tenureAverage.toLocaleString("pt-BR",{maximumFractionDigits:1})+" anos" : "Sem dados"}</p><p className="mt-1 text-xs text-muted-foreground">Tempo médio desde a admissão, com base em {tenure.length} cadastros.</p></Card>
                   <Card className="border-emerald-200 bg-gradient-to-br from-emerald-50 to-background p-5 dark:from-emerald-950/30"><p className="text-sm text-muted-foreground">Dados de nascimento preenchidos</p><p className="mt-2 text-3xl font-bold">{base.length ? Math.round(ages.length/base.length*100) : 0}%</p><p className="mt-1 text-xs text-muted-foreground">Parcela da equipe com data de nascimento válida.</p></Card>
                 </div>
                 <div className="grid gap-4 xl:grid-cols-2">
@@ -1062,31 +1110,31 @@ export function Kpis() {
                     <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie {...chart.click(genderData, row => chart.show(row.name, row.people))} data={genderData} dataKey="value" nameKey="name" cx="50%" cy="45%" outerRadius={88} innerRadius={48} paddingAngle={3} label={({name,percent})=>`${name} ${((percent||0)*100).toFixed(0)}%`}>{genderData.map(row => <Cell key={row.name} fill={row.fill}/>)}</Pie><Tooltip formatter={(value: number) => [value, "Funcionários"]}/><Legend /></PieChart></ResponsiveContainer></div>
                   </Card>
                   <Card className="p-5"><h3 className="font-bold">Faixas etárias</h3><p className="text-xs text-muted-foreground">Distribuição por idade; considera apenas cadastros com data de nascimento válida.</p>
-                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={ageData} margin={{top:12,right:8,left:-18,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="faixa" tick={{fontSize:11}}/><YAxis allowDecimals={false} tick={{fontSize:11}}/><Tooltip formatter={(value:number)=>[value,"Funcionários"]}/><Bar {...chart.click(ageData, row => chart.show(row.faixa, row.people))} dataKey="total" name="Funcionários" radius={[7,7,0,0]}>{ageData.map((_,i)=><Cell key={i} fill={["#f97316","#eab308","#22c55e","#06b6d4","#6366f1"][i]}/>)}</Bar></BarChart></ResponsiveContainer></div>
+                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={ageData} margin={{top:12,right:8,left:-18,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="faixa" tick={{fontSize:11}}/><YAxis allowDecimals={false} tick={{fontSize:11}}/><Tooltip formatter={(value:number)=>[value,combinedPeople]}/><Bar {...chart.click(ageData, row => chart.show(row.faixa, row.people))} dataKey="total" name={combinedPeople} radius={[7,7,0,0]}>{ageData.map((_,i)=><Cell key={i} fill={["#f97316","#eab308","#22c55e","#06b6d4","#6366f1"][i]}/>)}</Bar></BarChart></ResponsiveContainer></div>
                   </Card>
-                  <Card className="p-5"><h3 className="font-bold">Tempo de empresa</h3><p className="text-xs text-muted-foreground">Faixas calculadas a partir da admissão até hoje ou até o desligamento cadastrado.</p>
-                    <div className="mt-3 h-64"><ResponsiveContainer width="100%" height="100%"><BarChart data={tenureData} layout="vertical" margin={{top:4,right:16,left:24,bottom:4}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" allowDecimals={false}/><YAxis type="category" dataKey="faixa" width={105} tick={{fontSize:11}}/><Tooltip formatter={(value:number)=>[value,"Funcionários"]}/><Bar {...chart.click(tenureData, row => chart.show(row.faixa, row.people))} dataKey="total" name="Funcionários" radius={[0,7,7,0]}>{tenureData.map((_,i)=><Cell key={i} fill={["#14b8a6","#0ea5e9","#a855f7","#f43f5e"][i]}/>)}</Bar></BarChart></ResponsiveContainer></div>
+                  <Card className="p-5"><h3 className="font-bold">{tenureLabel}</h3><p className="text-xs text-muted-foreground">Faixas calculadas do início do vínculo até hoje ou até o encerramento cadastrado.</p>
+                    <div className="mt-3 h-64"><ResponsiveContainer width="100%" height="100%"><BarChart data={tenureData} layout="vertical" margin={{top:4,right:16,left:24,bottom:4}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" allowDecimals={false}/><YAxis type="category" dataKey="faixa" width={105} tick={{fontSize:11}}/><Tooltip formatter={(value:number)=>[value,combinedPeople]}/><Bar {...chart.click(tenureData, row => chart.show(row.faixa, row.people))} dataKey="total" name={combinedPeople} radius={[0,7,7,0]}>{tenureData.map((_,i)=><Cell key={i} fill={["#14b8a6","#0ea5e9","#a855f7","#f43f5e"][i]}/>)}</Bar></BarChart></ResponsiveContainer></div>
                   </Card>
-                  <Card className="p-5"><h3 className="font-bold">Funcionários por setor</h3><p className="text-xs text-muted-foreground">Até 8 setores com maior número de pessoas na seleção.</p>
-                    <div className="mt-3 h-64"><ResponsiveContainer width="100%" height="100%"><BarChart data={deptData} layout="vertical" margin={{top:4,right:16,left:8,bottom:4}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" allowDecimals={false}/><YAxis type="category" dataKey="setor" width={112} tick={{fontSize:10}}/><Tooltip formatter={(value:number)=>[value,"Funcionários"]}/><Bar {...chart.click(deptData, row => chart.show(row.setor, row.people))} dataKey="total" name="Funcionários" fill="#8b5cf6" radius={[0,7,7,0]}/></BarChart></ResponsiveContainer></div>
+                  <Card className="p-5"><h3 className="font-bold">{combinedPeople} por setor</h3><p className="text-xs text-muted-foreground">{showPj ? "Setores com mais pessoas e o grupo de prestadores sem setor." : "Até 8 setores com maior número de pessoas na seleção."}</p>
+                    <div className="mt-3 h-64"><ResponsiveContainer width="100%" height="100%"><BarChart data={deptData} layout="vertical" margin={{top:4,right:16,left:8,bottom:4}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" allowDecimals={false}/><YAxis type="category" dataKey="setor" width={112} tick={{fontSize:10}}/><Tooltip formatter={(value:number)=>[value,combinedPeople]}/><Bar {...chart.click(deptData, row => chart.show(row.setor, row.people))} dataKey="total" name={combinedPeople} fill="#8b5cf6" radius={[0,7,7,0]}/></BarChart></ResponsiveContainer></div>
                   </Card>
                 </div>
                 <div className="grid gap-4 xl:grid-cols-2">
                   <Card className="p-5"><h3 className="font-bold">Faixa etária por sexo</h3><p className="text-xs text-muted-foreground">Compara quantos funcionários de cada sexo existem em cada faixa etária.</p>
-                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={genderByAgeData} margin={{top:12,right:8,left:-18,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="faixa" tick={{fontSize:10}}/><YAxis allowDecimals={false} tick={{fontSize:11}}/><Tooltip/><Legend/><Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · Feminino`, row.groups.feminino))} dataKey="feminino" name="Feminino" stackId="a" fill="#ec4899"/><Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · Masculino`, row.groups.masculino))} dataKey="masculino" name="Masculino" stackId="a" fill="#3b82f6"/><Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · Outro`, row.groups.outros))} dataKey="outros" name="Outro" stackId="a" fill="#8b5cf6"/></BarChart></ResponsiveContainer></div>
+                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={genderByAgeData} margin={{top:12,right:8,left:-18,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="faixa" tick={{fontSize:10}}/><YAxis allowDecimals={false} tick={{fontSize:11}}/><Tooltip/><Legend/><Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · Feminino`, row.groups.feminino))} dataKey="feminino" name="Feminino" stackId="a" fill="#ec4899"/><Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · Masculino`, row.groups.masculino))} dataKey="masculino" name="Masculino" stackId="a" fill="#3b82f6"/><Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · Outro`, row.groups.outros))} dataKey="outros" name="Outro" stackId="a" fill="#8b5cf6"/>{showPj && <Bar {...chart.click(genderByAgeData, row => chart.show(`${row.faixa} · PJ`, row.groups.prestadores))} dataKey="prestadores" name="PJ" stackId="a" fill="#0d9488"/>}</BarChart></ResponsiveContainer></div>
                   </Card>
-                  <Card className="p-5"><h3 className="font-bold">Composição por sexo nos principais setores</h3><p className="text-xs text-muted-foreground">Compara a distribuição por sexo nos até 8 setores com mais funcionários.</p>
-                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={deptGenderData} layout="vertical" margin={{top:4,right:16,left:8,bottom:4}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" allowDecimals={false}/><YAxis type="category" dataKey="setor" width={112} tick={{fontSize:10}}/><Tooltip/><Legend/><Bar {...chart.click(deptGenderData, row => chart.show(`${row.setor} · Feminino`, row.groups.feminino))} dataKey="feminino" name="Feminino" stackId="a" fill="#ec4899"/><Bar {...chart.click(deptGenderData, row => chart.show(`${row.setor} · Masculino`, row.groups.masculino))} dataKey="masculino" name="Masculino" stackId="a" fill="#3b82f6"/><Bar {...chart.click(deptGenderData, row => chart.show(`${row.setor} · Outro`, row.groups.outros))} dataKey="outros" name="Outro" stackId="a" fill="#8b5cf6"/></BarChart></ResponsiveContainer></div>
+                  <Card className="p-5"><h3 className="font-bold">Composição por sexo nos principais setores</h3><p className="text-xs text-muted-foreground">Compara os grupos nos setores com mais pessoas na seleção.</p>
+                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={deptGenderData} layout="vertical" margin={{top:4,right:16,left:8,bottom:4}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" allowDecimals={false}/><YAxis type="category" dataKey="setor" width={112} tick={{fontSize:10}}/><Tooltip/><Legend/><Bar {...chart.click(deptGenderData, row => chart.show(`${row.setor} · Feminino`, row.groups.feminino))} dataKey="feminino" name="Feminino" stackId="a" fill="#ec4899"/><Bar {...chart.click(deptGenderData, row => chart.show(`${row.setor} · Masculino`, row.groups.masculino))} dataKey="masculino" name="Masculino" stackId="a" fill="#3b82f6"/><Bar {...chart.click(deptGenderData, row => chart.show(`${row.setor} · Outro`, row.groups.outros))} dataKey="outros" name="Outro" stackId="a" fill="#8b5cf6"/>{showPj && <Bar {...chart.click(deptGenderData, row => chart.show(`${row.setor} · PJ`, row.groups.prestadores))} dataKey="prestadores" name="PJ" stackId="a" fill="#0d9488"/>}</BarChart></ResponsiveContainer></div>
                   </Card>
                 </div>
                 <div className="grid gap-4 xl:grid-cols-2">
-                  <Card className="p-5"><h3 className="font-bold">Mapa de perfil: idade × tempo de empresa</h3><p className="text-xs text-muted-foreground">Cada ponto representa um funcionário. Os eixos mostram idade e tempo de empresa.</p>
+                  <Card className="p-5"><h3 className="font-bold">Mapa de perfil · idade × {tenureLabel.toLowerCase()}</h3><p className="text-xs text-muted-foreground">Cada ponto representa uma pessoa. Os eixos mostram idade e tempo de vínculo.</p>
                     <div className="mt-3 h-72 min-w-0">
                       <ResponsiveContainer width="100%" height="100%">
                         <ScatterChart margin={{ top: 12, right: 16, bottom: 0, left: 0 }}>
                           <CartesianGrid strokeDasharray="3 3" />
                           <XAxis type="number" dataKey="idade" name="Idade" domain={[0, "dataMax"]} tick={{ fontSize: 10 }} />
-                          <YAxis type="number" dataKey="tempo" name="Tempo de empresa" tick={{ fontSize: 10 }} label={{ value: "Tempo de empresa (anos)", angle: -90, position: "insideLeft", fontSize: 11 }} />
+                          <YAxis type="number" dataKey="tempo" name={tenureLabel} tick={{ fontSize: 10 }} label={{ value: `${tenureLabel} (anos)`, angle: -90, position: "insideLeft", fontSize: 11 }} />
                           <ZAxis range={[55, 55]} />
                           <Tooltip
                             cursor={{ strokeDasharray: "3 3" }}
@@ -1109,14 +1157,14 @@ export function Kpis() {
                         </li>
                       ))}
                     </ul>
-                    <p className="text-xs text-muted-foreground">Considera somente funcionários com nascimento e admissão preenchidos. Para inativos, o tempo vai até a data de desligamento cadastrada.</p>
+                    <p className="text-xs text-muted-foreground">Considera datas de nascimento e início do vínculo preenchidas. O tempo vai até hoje ou até a data de encerramento cadastrada.</p>
                   </Card>
-                  <Card className="p-5"><h3 className="font-bold">Tempo médio de empresa por faixa etária</h3><p className="text-xs text-muted-foreground">Ajuda a perceber se o quadro mais jovem tem menor permanência ou se há retenção em faixas etárias específicas.</p>
+                  <Card className="p-5"><h3 className="font-bold">Tempo médio de {showPj ? "vínculo" : "empresa"} por faixa etária</h3><p className="text-xs text-muted-foreground">Ajuda a perceber se o quadro mais jovem tem menor permanência ou se há retenção em faixas etárias específicas.</p>
                     <div className="mt-3 h-80"><ResponsiveContainer width="100%" height="100%"><BarChart data={tenureByAgeData} margin={{top:12,right:8,left:0,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="faixa" tick={{fontSize:10}}/><YAxis tickFormatter={(v:number)=>v.toLocaleString("pt-BR",{maximumFractionDigits:1})+" a"} tick={{fontSize:10}}/><Tooltip formatter={(v:number)=>[Number(v).toLocaleString("pt-BR",{maximumFractionDigits:2})+" anos","Tempo médio"]}/><Bar {...chart.click(tenureByAgeData, row => chart.show(row.faixa, row.people))} dataKey="media" name="Tempo médio (anos)" fill="#14b8a6" radius={[7,7,0,0]}/></BarChart></ResponsiveContainer></div>
                     <p className="text-xs text-muted-foreground">A quantidade de pessoas em cada faixa é mostrada abaixo do gráfico.</p><div className="mt-2 flex flex-wrap gap-2">{tenureByAgeData.map(e=><span key={e.faixa} className="rounded-full bg-muted px-3 py-1 text-xs">{e.faixa}: {e.quantidade} pessoa(s)</span>)}</div>
                   </Card>
                 </div>
-                <p className="text-xs text-muted-foreground">Os gráficos usam os dados cadastrados dos funcionários e respeitam empresa, setor e seleção de funcionários após clicar em “Atualizar KPIs”.</p>
+                <p className="text-xs text-muted-foreground">{showPj ? "Empresa, situação e setor são aplicados aos gráficos. Prestadores sem setor aparecem em “PJ sem setor” quando todos os setores estão selecionados." : "Os gráficos respeitam empresa, setor e seleção de funcionários após clicar em “Atualizar KPIs”."}</p>
               </>;
             })()}
           </section>
@@ -1124,24 +1172,24 @@ export function Kpis() {
 
         {activeSection === "salariais" && (
           <section id="kpi-panel-salariais" role="tabpanel" aria-labelledby="kpi-tab-salariais" tabIndex={0} className="mt-6 space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kpi-accent)]">
-            {includePj && <PjKpis financial={true} canSeeValues={role === "administrador"} company={appliedCompanyFilter} />}
             {(() => {
-              const base = employees.filter(e => (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) && employeeMatches(e, appliedEmployees, appliedDepartment) && (salaryStatusFilter === "todos" || (salaryStatusFilter === "ativos" ? (!e.terminationDate && ["ativo","active"].includes((e.status || "").toLowerCase())) : (Boolean(e.terminationDate) || ["inativo","inactive"].includes((e.status || "").toLowerCase())))));
-              const salaries = base.filter(e => e.salary != null && e.salary > 0).map(e => ({...e, salary: Number(e.salary)}));
+              const base = salaryCltEmployees;
+              const salaries = salaryKpiRows;
               const avg = salaries.length ? salaries.reduce((s,e)=>s+(e.salary||0),0)/salaries.length : 0;
               const totalPayroll = salaries.reduce((s,e)=>s+(e.salary||0),0);
               const pensioned = base.filter(e=>e.pensionAmount>0);
               const pensionTotal = pensioned.reduce((s,e)=>s+e.pensionAmount,0);
               const money = (n:number) => n.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
               const salaryRanges = [{faixa:"Até R$ 2 mil",total:salaries.filter(e=>(e.salary||0)<=2000).length},{faixa:"R$ 2–3 mil",total:salaries.filter(e=>(e.salary||0)>2000&&(e.salary||0)<=3000).length},{faixa:"R$ 3–5 mil",total:salaries.filter(e=>(e.salary||0)>3000&&(e.salary||0)<=5000).length},{faixa:"R$ 5–8 mil",total:salaries.filter(e=>(e.salary||0)>5000&&(e.salary||0)<=8000).length},{faixa:"Acima de R$ 8 mil",total:salaries.filter(e=>(e.salary||0)>8000).length}];
-              const deptSalaries = [...new Set(salaries.map(e=>e.department||"Sem setor"))].map(setor=>{const values=salaries.filter(e=>(e.department||"Sem setor")===setor);return {setor,media:values.reduce((s,e)=>s+(e.salary||0),0)/values.length,quantidade:values.length, people:values};}).sort((a,b)=>b.media-a.media).slice(0,10);
+              const deptSalaries = [...new Set(salaries.map(e=>e.department||"Sem setor"))].map(setor=>{const values=salaries.filter(e=>(e.department||"Sem setor")===setor);return {setor,media:values.reduce((s,e)=>s+(e.salary||0),0)/values.length,quantidade:values.length, people:values};}).sort((a,b)=>b.media-a.media).filter((row, index) => index < 10 || row.people.some(person => person.isPj));
               const salaryPoints = salaries.map(e => ({ id: e.id, name: e.name, funcionario: e.name, salario: e.salary }));
               const topSalaries = [...salaryPoints].sort((a,b) => b.salario - a.salario).slice(0,8);
               const bottomSalaries = [...salaryPoints].sort((a,b) => a.salario - b.salario).slice(0,8);
               const genderSalaryRows = [
                 { genero: "Feminino", valores: salaries.filter(e => ["feminino","fem","f","mulher","female"].includes(String(e.gender ?? "").toLowerCase())) },
                 { genero: "Masculino", valores: salaries.filter(e => ["masculino","masc","m","homem","male"].includes(String(e.gender ?? "").toLowerCase())) },
-                { genero: "Outro / não informado", valores: salaries.filter(e => !["feminino","fem","f","mulher","female","masculino","masc","m","homem","male"].includes(String(e.gender ?? "").toLowerCase())) },
+                { genero: "Outro / não informado", valores: salaries.filter(e => !e.isPj && !["feminino","fem","f","mulher","female","masculino","masc","m","homem","male"].includes(String(e.gender ?? "").toLowerCase())) },
+                ...(combinedSalary ? [{ genero: "PJ · Sexo não informado", valores: salaries.filter(e => e.isPj) }] : []),
               ].map(g => ({ genero: g.genero, people: g.valores, quantidade: g.valores.length, media: g.valores.length ? g.valores.reduce((sum,e)=>sum+(e.salary||0),0)/g.valores.length : 0, folha: g.valores.reduce((sum,e)=>sum+(e.salary||0),0) }));
               const salaryRangeGenderData = [
                 { faixa: "Até R$ 2 mil", min: 0, max: 2000 },
@@ -1150,10 +1198,11 @@ export function Kpis() {
                 { faixa: "R$ 5–8 mil", min: 5000, max: 8000 },
                 { faixa: "Acima de R$ 8 mil", min: 8000, max: Infinity },
               ].map(({ faixa, min, max }) => {
-                const inRange = (e: { salary: number }) => e.salary > min && e.salary <= max;
+                const inRange = (e: { salary: number }) => (min === 0 ? e.salary >= 0 : e.salary > min) && e.salary <= max;
                 const women = (genderSalaryRows[0]?.people ?? []).filter(inRange);
                 const men = (genderSalaryRows[1]?.people ?? []).filter(inRange);
-                return { faixa, women, men, feminino: women.length, masculino: men.length };
+                const prestadores = salaries.filter(e => e.isPj && inRange(e));
+                return { faixa, women, men, prestadores, feminino: women.length, masculino: men.length, pj: prestadores.length };
               });
               const salaryAgeData = [
                 { faixa: "Até 25", min: 0, max: 25 },
@@ -1164,68 +1213,66 @@ export function Kpis() {
               ].map(range => {
                 const values = salaries.filter(e => {
                   if (!e.birthDate) return false;
-                  const birth = new Date(e.birthDate + "T00:00:00");
-                  const now = new Date();
-                  const age = now.getFullYear() - birth.getFullYear() - (now < new Date(now.getFullYear(), birth.getMonth(), birth.getDate()) ? 1 : 0);
-                  return age >= range.min && age <= range.max;
+                  const age = pjAge(e.birthDate, pjToday);
+                  return age !== null && age >= range.min && age <= range.max;
                 });
                 return { faixa: range.faixa, media: values.length ? values.reduce((sum,e)=>sum+(e.salary||0),0)/values.length : 0, quantidade: values.length, people: values };
               });
               const salaryTenurePoints = salaries.flatMap(e => {
                 if (!e.hireDate) return [];
-                const endDate = e.terminationDate || new Date().toISOString().slice(0,10);
+                const endDate = e.terminationDate || pjToday;
                 const years = Math.max(0,(new Date(endDate+"T00:00:00").getTime()-new Date(e.hireDate+"T00:00:00").getTime())/86400000/365.25);
                 const gender = String(e.gender ?? "").toLowerCase();
-                const sexo = ["feminino","fem","f","mulher","female"].includes(gender) ? "Feminino" : ["masculino","masc","m","homem","male"].includes(gender) ? "Masculino" : "Outro / não informado";
+                const sexo = e.isPj ? "PJ" : ["feminino","fem","f","mulher","female"].includes(gender) ? "Feminino" : ["masculino","masc","m","homem","male"].includes(gender) ? "Masculino" : "Outro / não informado";
                 return Number.isFinite(years) ? [{ id:e.id, name:e.name, nome:e.name, tempo:Number(years.toFixed(2)), salario:Number(e.salary||0), sexo, setor:e.department||"Sem setor" }] : [];
               });
               const salaryColors = ["#06b6d4","#8b5cf6","#f97316","#22c55e","#ec4899"];
               return <>
-                <div className="mb-4"><p className="text-xs font-semibold uppercase tracking-wider text-primary">Remuneração</p><h2 className="mt-1 text-2xl font-bold">Indicadores salariais</h2><p className="mt-1 text-sm text-muted-foreground">Mostra como os salários cadastrados se distribuem entre os funcionários e setores da seleção. Também indica quantas pessoas pagam pensão alimentícia.</p></div>
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3"><div><p className="text-sm font-semibold">Situação dos funcionários</p><p className="text-xs text-muted-foreground">Filtra todos os indicadores e gráficos desta seção.</p></div><select aria-label="Filtrar situação dos funcionários nos indicadores salariais" className="dp-filter-control dp-filter-select dp-filter-compact" value={salaryStatusFilter} onChange={e => setSalaryStatusFilter(e.target.value as "todos" | "ativos" | "inativos")}><option value="ativos">Ativos</option><option value="inativos">Inativos</option><option value="todos">Todos</option></select></div>
+                <div className="mb-4"><p className="text-xs font-semibold uppercase tracking-wider text-primary">Remuneração</p><h2 className="mt-1 text-2xl font-bold">Indicadores salariais</h2><p className="mt-1 text-sm text-muted-foreground">{combinedSalary ? "Reúne os salários CLT e os valores mensais dos contratos PJ. Os indicadores de pensão usam os registros CLT." : "Mostra os salários cadastrados por funcionário e setor e os indicadores de pensão alimentícia."}</p></div>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3"><div><p className="text-sm font-semibold">Situação</p><p className="text-xs text-muted-foreground">Filtra todos os indicadores e gráficos desta seção.</p></div><select aria-label="Filtrar situação nos indicadores salariais" className="dp-filter-control dp-filter-select dp-filter-compact" value={salaryStatusFilter} onChange={e => setSalaryStatusFilter(e.target.value as "todos" | "ativos" | "inativos")}><option value="ativos">Ativos</option><option value="inativos">Inativos</option><option value="todos">Todos</option></select></div>
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  <Card className="border-cyan-200 bg-gradient-to-br from-cyan-50 to-background p-5 dark:from-cyan-950/30"><p className="text-sm text-muted-foreground">Salário médio</p><p className="mt-2 text-2xl font-bold">{salaries.length?money(avg):"Sem dados"}</p><p className="mt-1 text-xs text-muted-foreground">Média dos {salaries.length} salários cadastrados na seleção</p></Card>
-                  <Card className="border-indigo-200 bg-gradient-to-br from-indigo-50 to-background p-5 dark:from-indigo-950/30"><p className="text-sm text-muted-foreground">Folha mensal estimada</p><p className="mt-2 text-2xl font-bold">{money(totalPayroll)}</p><p className="mt-1 text-xs text-muted-foreground">Soma dos salários cadastrados, sem encargos</p></Card>
+                  <Card className="border-cyan-200 bg-gradient-to-br from-cyan-50 to-background p-5 dark:from-cyan-950/30"><p className="text-sm text-muted-foreground">{averageRemuneration}</p><p className="mt-2 text-2xl font-bold">{salaries.length?money(avg):"Sem dados"}</p><p className="mt-1 text-xs text-muted-foreground">Média dos {salaries.length} valores mensais da seleção</p></Card>
+                  <Card className="border-indigo-200 bg-gradient-to-br from-indigo-50 to-background p-5 dark:from-indigo-950/30"><p className="text-sm text-muted-foreground">{combinedSalary ? "Total mensal CLT + PJ" : "Folha mensal estimada"}</p><p className="mt-2 text-2xl font-bold">{money(totalPayroll)}</p><p className="mt-1 text-xs text-muted-foreground">{combinedSalary ? "Soma dos salários CLT e contratos PJ mensais" : "Soma dos salários cadastrados, sem encargos"}</p></Card>
                   <Card className="border-rose-200 bg-gradient-to-br from-rose-50 to-background p-5 dark:from-rose-950/30"><p className="text-sm text-muted-foreground">Funcionários que pagam pensão</p><p className="mt-2 text-2xl font-bold">{pensioned.length}</p><p className="mt-1 text-xs text-muted-foreground">Pessoas com valor de pensão informado no cadastro</p></Card>
                   <Card className="border-amber-200 bg-gradient-to-br from-amber-50 to-background p-5 dark:from-amber-950/30"><p className="text-sm text-muted-foreground">Percentual que paga pensão</p><p className="mt-2 text-2xl font-bold">{base.length ? (pensioned.length / base.length * 100).toLocaleString("pt-BR",{maximumFractionDigits:1})+"%" : "0%"}</p><p className="mt-1 text-xs text-muted-foreground">Parcela dos {base.length} funcionários que pagam pensão</p></Card>
                 </div>
                 <div className="grid gap-4 xl:grid-cols-2">
-                  <Card className="p-5"><h3 className="font-bold">Distribuição por faixa salarial e sexo</h3><p className="text-xs text-muted-foreground">Quantidade de funcionários por faixa, comparando feminino e masculino.</p>
-                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={salaryRangeGenderData} margin={{top:12,right:8,left:0,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="faixa" tick={{fontSize:9}} interval={0} angle={-10} textAnchor="end" height={55}/><YAxis allowDecimals={false} tick={{fontSize:10}}/><Tooltip/><Legend/><Bar {...chart.click(salaryRangeGenderData, row => chart.show(`${row.faixa} · Feminino`, row.women))} dataKey="feminino" name="Feminino" fill="#ec4899" radius={[5,5,0,0]}/><Bar {...chart.click(salaryRangeGenderData, row => chart.show(`${row.faixa} · Masculino`, row.men))} dataKey="masculino" name="Masculino" fill="#3b82f6" radius={[5,5,0,0]}/></BarChart></ResponsiveContainer></div>
+                  <Card className="p-5"><h3 className="font-bold">{combinedSalary ? "Faixas de remuneração por grupo" : "Distribuição por faixa salarial e sexo"}</h3><p className="text-xs text-muted-foreground">{combinedSalary ? "Quantidade por faixa, com série própria para prestadores PJ." : "Quantidade de funcionários por faixa, comparando feminino e masculino."}</p>
+                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={salaryRangeGenderData} margin={{top:12,right:8,left:0,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="faixa" tick={{fontSize:9}} interval={0} angle={-10} textAnchor="end" height={55}/><YAxis allowDecimals={false} tick={{fontSize:10}}/><Tooltip/><Legend/><Bar {...chart.click(salaryRangeGenderData, row => chart.show(`${row.faixa} · Feminino`, row.women))} dataKey="feminino" name="Feminino" fill="#ec4899" radius={[5,5,0,0]}/><Bar {...chart.click(salaryRangeGenderData, row => chart.show(`${row.faixa} · Masculino`, row.men))} dataKey="masculino" name="Masculino" fill="#3b82f6" radius={[5,5,0,0]}/>{combinedSalary && <Bar {...chart.click(salaryRangeGenderData, row => chart.show(`${row.faixa} · PJ`, row.prestadores))} dataKey="pj" name="PJ" fill="#0d9488" radius={[5,5,0,0]}/>}</BarChart></ResponsiveContainer></div>
                   </Card>
-                  <Card className="p-5"><h3 className="font-bold">Salário médio por sexo</h3><p className="text-xs text-muted-foreground">Compara salário médio, total de salários e quantidade de pessoas em cada categoria.</p>
-                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={genderSalaryRows} margin={{top:12,right:8,left:4,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="genero" tick={{fontSize:10}}/><YAxis tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><Tooltip formatter={(v:number)=>[money(v),"Salário médio"]}/><Bar {...chart.click(genderSalaryRows, row => chart.show(row.genero, row.people))} dataKey="media" name="Salário médio" radius={[7,7,0,0]}>{genderSalaryRows.map(item => <Cell key={item.genero} fill={/fem|mulher/i.test(item.genero) ? "#ec4899" : /masc|homem/i.test(item.genero) ? "#3b82f6" : "#8b5cf6"}/>)}</Bar></BarChart></ResponsiveContainer></div>
-                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{genderSalaryRows.map(item=><div key={item.genero} className="rounded-lg bg-muted/40 p-2"><p className="text-xs text-muted-foreground">{item.genero}</p><p className="text-sm font-semibold">{item.quantidade} pessoa(s)</p><p className="text-xs text-muted-foreground">{money(item.folha)} de folha</p></div>)}</div>
+                  <Card className="p-5"><h3 className="font-bold">{averageRemuneration} por sexo</h3><p className="text-xs text-muted-foreground">Compara média, total mensal e quantidade de pessoas em cada categoria.</p>
+                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={genderSalaryRows} margin={{top:12,right:8,left:4,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="genero" tick={{fontSize:10}}/><YAxis tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><Tooltip formatter={(v:number)=>[money(v),averageRemuneration]}/><Bar {...chart.click(genderSalaryRows, row => chart.show(row.genero, row.people))} dataKey="media" name={averageRemuneration} radius={[7,7,0,0]}>{genderSalaryRows.map(item => <Cell key={item.genero} fill={item.genero.startsWith("PJ") ? "#0d9488" : /fem|mulher/i.test(item.genero) ? "#ec4899" : /masc|homem/i.test(item.genero) ? "#3b82f6" : "#8b5cf6"}/>)}</Bar></BarChart></ResponsiveContainer></div>
+                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{genderSalaryRows.map(item=><div key={item.genero} className="rounded-lg bg-muted/40 p-2"><p className="text-xs text-muted-foreground">{item.genero}</p><p className="text-sm font-semibold">{item.quantidade} pessoa(s)</p><p className="text-xs text-muted-foreground">{money(item.folha)} mensais</p></div>)}</div>
                   </Card>
                 </div>
                 <div className="mt-4 grid gap-4 xl:grid-cols-2">
-                  <Card className="p-5 xl:col-span-2"><h3 className="font-bold">Salário médio por setor</h3><p className="text-xs text-muted-foreground">Comparação da média salarial entre os setores da seleção.</p>
+                  <Card className="p-5 xl:col-span-2"><h3 className="font-bold">{averageRemuneration} por setor</h3><p className="text-xs text-muted-foreground">Comparação da média mensal por setor. {combinedSalary && "Prestadores sem setor aparecem em “PJ sem setor”."}</p>
                     <div className="mt-3 h-[34rem]"><ResponsiveContainer width="100%" height="100%"><PieChart margin={{top:8,right:12,bottom:8,left:12}}><Pie {...chart.click(deptSalaries, row => chart.show(row.setor, row.people.map(person => ({
                       id: person.id,
                       name: person.name,
                       detail: role === "administrador" ? money(person.salary ?? 0) : undefined,
-                    }))))} data={deptSalaries} dataKey="media" nameKey="setor" cx="50%" cy="43%" outerRadius={150} stroke="#ffffff" strokeWidth={2} labelLine={{stroke:"currentColor",strokeWidth:1.2}} label={({name})=>name} style={{fontSize:12,fontWeight:500}}><Cell fill="#06b6d4"/><Cell fill="#8b5cf6"/><Cell fill="#f97316"/><Cell fill="#22c55e"/><Cell fill="#ec4899"/><Cell fill="#eab308"/><Cell fill="#3b82f6"/><Cell fill="#14b8a6"/><Cell fill="#64748b"/><Cell fill="#a3e635"/></Pie><Tooltip formatter={(value:number)=>[money(value),"Salário médio"]}/><Legend layout="horizontal" verticalAlign="bottom" align="center" iconSize={13} formatter={(value:string)=><span style={{fontSize:"13px",lineHeight:"18px",color:"var(--foreground)"}}>{value}</span>} wrapperStyle={{width:"100%",paddingTop:"10px",paddingLeft:"8px",paddingRight:"8px"}}/></PieChart></ResponsiveContainer></div>
+                    }))))} data={deptSalaries} dataKey="media" nameKey="setor" cx="50%" cy="43%" outerRadius={150} stroke="#ffffff" strokeWidth={2} labelLine={{stroke:"currentColor",strokeWidth:1.2}} label={({name})=>name} style={{fontSize:12,fontWeight:500}}>{deptSalaries.map((row, index) => <Cell key={row.setor} fill={row.people.some(person => person.isPj) ? "#0d9488" : salaryColors[index % salaryColors.length]} />)}</Pie><Tooltip formatter={(value:number)=>[money(value),averageRemuneration]}/><Legend layout="horizontal" verticalAlign="bottom" align="center" iconSize={13} formatter={(value:string)=><span style={{fontSize:"13px",lineHeight:"18px",color:"var(--foreground)"}}>{value}</span>} wrapperStyle={{width:"100%",paddingTop:"10px",paddingLeft:"8px",paddingRight:"8px"}}/></PieChart></ResponsiveContainer></div>
                   </Card>
                 </div>
                 <div className="mt-4 grid gap-4 xl:grid-cols-2">
-                  <Card className="p-5"><h3 className="font-bold">Maiores salários cadastrados</h3><p className="text-xs text-muted-foreground">Até 8 registros de maior valor na seleção atual.</p>
-                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={topSalaries} layout="vertical" margin={{top:4,right:20,left:8,bottom:4}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><YAxis type="category" dataKey="funcionario" width={140} tick={{fontSize:10}}/><Tooltip formatter={(value:number)=>[money(value),"Salário"]}/><Bar {...chart.click(topSalaries, row => chart.show("Maiores salários", [row]))} dataKey="salario" name="Salário" fill="#f97316" radius={[0,7,7,0]}/></BarChart></ResponsiveContainer></div>
+                  <Card className="p-5"><h3 className="font-bold">{combinedSalary ? "Maiores valores cadastrados" : "Maiores salários cadastrados"}</h3><p className="text-xs text-muted-foreground">Até 8 registros de maior valor na seleção atual.</p>
+                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={topSalaries} layout="vertical" margin={{top:4,right:20,left:8,bottom:4}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><YAxis type="category" dataKey="funcionario" width={140} tick={{fontSize:10}}/><Tooltip formatter={(value:number)=>[money(value),remuneration]}/><Bar {...chart.click(topSalaries, row => chart.show("Maiores salários", [row]))} dataKey="salario" name={remuneration} fill="#f97316" radius={[0,7,7,0]}/></BarChart></ResponsiveContainer></div>
                   </Card>
-                  <Card className="p-5"><h3 className="font-bold">Menores salários cadastrados</h3><p className="text-xs text-muted-foreground">Até 8 registros de menor valor na seleção atual.</p>
-                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={bottomSalaries} layout="vertical" margin={{top:4,right:20,left:8,bottom:4}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><YAxis type="category" dataKey="funcionario" width={140} tick={{fontSize:10}}/><Tooltip formatter={(value:number)=>[money(value),"Salário"]}/><Bar {...chart.click(bottomSalaries, row => chart.show("Menores salários", [row]))} dataKey="salario" name="Salário" fill="#0d9488" radius={[0,7,7,0]}/></BarChart></ResponsiveContainer></div>
+                  <Card className="p-5"><h3 className="font-bold">{combinedSalary ? "Menores valores cadastrados" : "Menores salários cadastrados"}</h3><p className="text-xs text-muted-foreground">Até 8 registros de menor valor na seleção atual.</p>
+                    <div className="mt-3 h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={bottomSalaries} layout="vertical" margin={{top:4,right:20,left:8,bottom:4}}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><YAxis type="category" dataKey="funcionario" width={140} tick={{fontSize:10}}/><Tooltip formatter={(value:number)=>[money(value),remuneration]}/><Bar {...chart.click(bottomSalaries, row => chart.show("Menores salários", [row]))} dataKey="salario" name={remuneration} fill="#0d9488" radius={[0,7,7,0]}/></BarChart></ResponsiveContainer></div>
                   </Card>
                 </div>
                 <div className="grid gap-4 xl:grid-cols-2">
-                  <Card className="p-5"><h3 className="font-bold">Remuneração × tempo de empresa</h3><p className="text-xs text-muted-foreground">Cada ponto representa um funcionário. Os eixos mostram salário e tempo de empresa.</p>
-                    <div className="mt-3 h-80"><ResponsiveContainer width="100%" height="100%"><ScatterChart margin={{top:12,right:16,bottom:18,left:8}}><CartesianGrid strokeDasharray="3 3"/><XAxis type="number" dataKey="tempo" name="Tempo de empresa" tick={{fontSize:10}} label={{value:"Tempo de empresa (anos)",position:"insideBottom",offset:-12,fontSize:11}}/><YAxis type="number" dataKey="salario" name="Salário" tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><ZAxis range={[55,55]}/><Tooltip formatter={(value:number,name:string)=>[name==="Salário"?money(value):Number(value).toLocaleString("pt-BR",{maximumFractionDigits:1})+" anos",name]} labelFormatter={(_,payload)=>payload?.[0]?.payload?.nome || ""}/><Legend/><Scatter name="Feminino" data={salaryTenurePoints.filter(e=>e.sexo==="Feminino")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Feminino"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#ec4899"/><Scatter name="Masculino" data={salaryTenurePoints.filter(e=>e.sexo==="Masculino")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Masculino"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#3b82f6"/><Scatter name="Outro / não informado" data={salaryTenurePoints.filter(e=>e.sexo==="Outro / não informado")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Outro / não informado"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#8b5cf6"/></ScatterChart></ResponsiveContainer></div>
-                    <p className="text-xs text-muted-foreground">Usa salário cadastrado e tempo desde a admissão (até hoje ou até o desligamento). Não inclui encargos, benefícios ou adicionais.</p>
+                  <Card className="p-5"><h3 className="font-bold">Remuneração × {tenureLabel.toLowerCase()}</h3><p className="text-xs text-muted-foreground">Cada ponto representa uma pessoa. Os eixos mostram o valor mensal e o tempo de vínculo.</p>
+                    <div className="mt-3 h-80"><ResponsiveContainer width="100%" height="100%"><ScatterChart margin={{top:12,right:16,bottom:18,left:8}}><CartesianGrid strokeDasharray="3 3"/><XAxis type="number" dataKey="tempo" name={tenureLabel} tick={{fontSize:10}} label={{value:`${tenureLabel} (anos)`,position:"insideBottom",offset:-12,fontSize:11}}/><YAxis type="number" dataKey="salario" name={remuneration} tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><ZAxis range={[55,55]}/><Tooltip formatter={(value:number,name:string)=>[name===remuneration?money(value):Number(value).toLocaleString("pt-BR",{maximumFractionDigits:1})+" anos",name]} labelFormatter={(_,payload)=>payload?.[0]?.payload?.nome || ""}/><Legend/><Scatter name="Feminino" data={salaryTenurePoints.filter(e=>e.sexo==="Feminino")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Feminino"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#ec4899"/><Scatter name="Masculino" data={salaryTenurePoints.filter(e=>e.sexo==="Masculino")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Masculino"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#3b82f6"/><Scatter name="Outro / não informado" data={salaryTenurePoints.filter(e=>e.sexo==="Outro / não informado")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="Outro / não informado"), row => chart.show("Remuneração e tempo de empresa", [row]))} fill="#8b5cf6"/>{combinedSalary && <Scatter name="PJ" data={salaryTenurePoints.filter(e=>e.sexo==="PJ")} {...chart.click(salaryTenurePoints.filter(e=>e.sexo==="PJ"), row => chart.show("Remuneração e tempo de vínculo", [row]))} fill="#0d9488"/>}</ScatterChart></ResponsiveContainer></div>
+                    <p className="text-xs text-muted-foreground">Usa o valor mensal cadastrado e o tempo desde o início do vínculo até hoje ou até o encerramento.</p>
                   </Card>
-                  <Card className="p-5"><h3 className="font-bold">Salário médio por faixa etária</h3><p className="text-xs text-muted-foreground">Mostra como a média salarial varia entre faixas de idade; considere também função, jornada, senioridade e setor ao interpretar.</p>
-                    <div className="mt-3 h-80"><ResponsiveContainer width="100%" height="100%"><BarChart data={salaryAgeData} margin={{top:12,right:8,left:4,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="faixa" tick={{fontSize:10}}/><YAxis tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><Tooltip formatter={(v:number)=>[money(Number(v)),"Salário médio"]}/><Bar {...chart.click(salaryAgeData, row => chart.show(row.faixa, row.people))} dataKey="media" name="Salário médio" fill="#8b5cf6" radius={[7,7,0,0]}/></BarChart></ResponsiveContainer></div>
+                  <Card className="p-5"><h3 className="font-bold">{averageRemuneration} por faixa etária</h3><p className="text-xs text-muted-foreground">Mostra a média dos valores mensais em cada faixa de idade.</p>
+                    <div className="mt-3 h-80"><ResponsiveContainer width="100%" height="100%"><BarChart data={salaryAgeData} margin={{top:12,right:8,left:4,bottom:4}}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="faixa" tick={{fontSize:10}}/><YAxis tickFormatter={(v:number)=>money(v)} tick={{fontSize:10}}/><Tooltip formatter={(v:number)=>[money(Number(v)),averageRemuneration]}/><Bar {...chart.click(salaryAgeData, row => chart.show(row.faixa, row.people))} dataKey="media" name={averageRemuneration} fill="#8b5cf6" radius={[7,7,0,0]}/></BarChart></ResponsiveContainer></div>
                     <div className="mt-2 flex flex-wrap gap-2">{salaryAgeData.map(e=><span key={e.faixa} className="rounded-full bg-muted px-3 py-1 text-xs">{e.faixa}: {e.quantidade} pessoa(s)</span>)}</div>
                   </Card>
                 </div>
-                <p className="text-xs text-muted-foreground">A folha mensal estimada é apenas a soma dos salários cadastrados: não inclui encargos, benefícios, adicionais ou descontos. Os gráficos exibem dados de cadastro, não recalculam fechamentos nem alteram pagamentos.</p>
+                <p className="text-xs text-muted-foreground">Os valores mensais vêm dos cadastros. Encargos, benefícios, adicionais e descontos ficam fora da estimativa.</p>
               </>;
             })()}
           </section>
