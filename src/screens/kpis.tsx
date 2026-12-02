@@ -159,7 +159,7 @@ export function Kpis() {
   const [activeSection, setActiveSection] = useState<"absenteismo" | "horas-extras" | "turnover" | "demograficos" | "salariais">("absenteismo");
   const [overtimeEmployees, setOvertimeEmployees] = useState<OvertimeEmployee[]>([]);
   const [source, setSource] = useState("");
-  const [bankBalance, setBankBalance] = useState(0);
+  const [bankBalance, setBankBalance] = useState<number | "loading" | "error" | null>("loading");
   const [isCalculating, setIsCalculating] = useState(false);
   const [isLoadingPage, setIsLoadingPage] = useState(true);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -601,14 +601,12 @@ export function Kpis() {
   // Mantemos esse cálculo fora do carregamento principal para a tela aparecer
   // rapidamente; o card é atualizado assim que o saldo termina de carregar.
   useEffect(() => {
-    if (!periods.length || !employees.length) return;
-
-    const targetPeriods = appliedMonth === "todos"
-      ? periods.filter(p => p.reference_year === appliedYear)
-      : periods.filter(p => p.id === appliedMonth);
+    const targetPeriods = periods.filter(p =>
+      p.reference_year === appliedYear && (appliedMonth === "todos" || p.id === appliedMonth)
+    );
     const lastTarget = [...targetPeriods].sort((a, b) => a.end_date.localeCompare(b.end_date)).at(-1);
     if (!lastTarget) {
-      setBankBalance(0);
+      setBankBalance(null);
       return;
     }
 
@@ -624,7 +622,7 @@ export function Kpis() {
     );
 
     let cancelled = false;
-    setBankBalance(0);
+    setBankBalance("loading");
     void (async () => {
       try {
         const balances = await balancesByEmployees(allowedEmployees.map(employee => employee.id));
@@ -632,11 +630,11 @@ export function Kpis() {
         setBankBalance(allowedEmployees.reduce((sum, employee) =>
           sum + (balances[employee.id]?.find(row => row.period.id === lastTarget.id)?.accumulated ?? 0), 0));
       } catch {
-        if (!cancelled) setBankBalance(0);
+        if (!cancelled) setBankBalance("error");
       }
     })();
     return () => { cancelled = true; };
-  }, [periods, employees, appliedYear, appliedMonth, appliedDepartment, appliedEmployees, appliedCompanyFilter]);
+  }, [periods, employees, appliedYear, appliedMonth, appliedDepartment, appliedEmployees, appliedCompanyFilter, refreshToken]);
 
   const absenteeismRate = calculateAbsenteeismRate(metrics.expected, metrics.absenceMinutes);
   const selectedContributors = (key: ContributorKey) => monthlyOvertime.flatMap(row => row.contributors[key] ?? []);
@@ -656,8 +654,6 @@ export function Kpis() {
   const KPI_THRESHOLDS = {
     absenteeismAttention: 3,
     absenteeismCritical: 5,
-    bankAttentionMinutes: 8 * 60,
-    bankCriticalMinutes: 40 * 60,
   };
   const absenteeismTone = absenteeismRate >= KPI_THRESHOLDS.absenteeismCritical ? "critical" : absenteeismRate >= KPI_THRESHOLDS.absenteeismAttention ? "warning" : "neutral";
   const turnoverTone = metrics.turnover >= turnoverThresholds.critical ? "critical" : metrics.turnover >= turnoverThresholds.attention ? "warning" : "neutral";
@@ -691,7 +687,6 @@ export function Kpis() {
     { name: "Admissões", value: metrics.admissions, people: turnoverEmployees.filter(e => isInTurnoverSelection(e.hireDate)) },
     { name: "Desligamentos", value: metrics.terminations, people: turnoverEmployees.filter(e => isInTurnoverSelection(e.terminationDate)) },
   ];
-  const bankTone = Math.abs(bankBalance) >= KPI_THRESHOLDS.bankCriticalMinutes ? "critical" : Math.abs(bankBalance) >= KPI_THRESHOLDS.bankAttentionMinutes ? "warning" : "neutral";
   const hasKpiData = metrics.expected > 0 || metrics.employees > 0 || metrics.admissions > 0 || metrics.terminations > 0;
 
   const demographicKpiEmployees = employees.filter(e =>
@@ -748,7 +743,7 @@ export function Kpis() {
         { label: "Horas extras", value: fmt(Math.max(0, totalOvertime)), support: "Horas trabalhadas além da jornada prevista", tone: "neutral", title: "Soma dos tipos de hora extra já apurados nesta seleção.", primary: true },
         { label: "Funcionários com HE", value: String(employeesWithOvertime.length), support: "Quantidade de pessoas que registraram horas extras no período", tone: "neutral", title: "Contagem de funcionários com horas extras na seleção." },
         { label: "Interjornada", value: fmt(metrics.interjornada), support: "Horas registradas de descanso insuficiente entre jornadas", tone: "neutral", title: "Interjornada é exibida separadamente e não compõe o saldo." },
-        { label: "Banco de horas", value: fmt(bankBalance), support: "Diferença acumulada entre créditos e débitos até o fim do período", tone: "neutral", title: "Saldo apurado pelo modelo atual de Banco de Horas." },
+        { label: "Banco de horas", value: typeof bankBalance === "number" ? fmt(bankBalance) : "—", support: bankBalance === "loading" ? "Carregando saldo…" : bankBalance === "error" ? "Falha ao consultar o saldo" : "Saldo acumulado ao fim da competência", tone: "neutral", title: "Saldo apurado pelo modelo atual de Banco de Horas." },
       ]
     : activeSection === "turnover"
     ? [
