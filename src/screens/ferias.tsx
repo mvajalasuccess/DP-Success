@@ -5,9 +5,24 @@ import { supabase } from "@/integrations/supabase/client";
 import { settlementNote, isSettlementOnly } from "@/lib/vacation-settlement";
 import { addYears, blockDays, blockKey, dayCount, endOf, entitledOf, getRegisteredVacationBlocks, getVacationCycles, isVacationLeave, shiftDate, startOf, type Vacation, type Employee } from "@/lib/vacation-periods";
 import { ScreenBrand } from "@/components/screen-brand";
+import { todayInSaoPaulo } from "@/lib/period-schedule";
 
 type Entitlement = { employee:Employee; acquisitionStart:string; acquisitionEnd:string; concessionStart:string; concessionEnd:string; cycle:number; status:"acquisition"|"available"|"overdue"|"scheduled"|"completed"; vacations?:Vacation[]; entitledDays?:number };
-const today = () => new Date().toISOString().slice(0,10);
+const isPaidSettlement = (p: Vacation) => Boolean(p.termination_paid);
+const hasLeaveDates = (p: Vacation) => {
+  const start = startOf(p);
+  const end = endOf(p);
+  return Boolean(start && end && start <= end &&
+    (!isPaidSettlement(p) || (p.official_gozo_start_date && p.official_gozo_end_date)));
+};
+const hasEnded = (p: Vacation, date: string) => hasLeaveDates(p) && endOf(p) < date;
+const confirmedLeave = (p: Vacation, date: string) => p.completed && hasEnded(p, date);
+const isLeaveInProgress = (p: Vacation, date: string) =>
+  hasLeaveDates(p) && startOf(p) <= date && date <= endOf(p);
+
+function LeaveInProgressBadge() {
+  return <span className="inline-block rounded-full bg-violet-100 px-2.5 py-1 text-xs font-semibold text-violet-800">Em andamento</span>;
+}
 const isActiveEmployee = (e:Employee|undefined) => Boolean(e && String(e.status||"").trim().toLocaleLowerCase("pt-BR") === "ativo" && !e.termination_date);
 const dateLabel = (v:string|null|undefined) => v ? v.slice(8,10)+"/"+v.slice(5,7)+"/"+v.slice(0,4) : "—";
 const LEAVE_LABELS:Record<string,string>={ferias:"Férias",licenca_remunerada:"Licença remunerada"};
@@ -81,10 +96,16 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
 
   const activeEmployees=useMemo(()=>employees.filter(isActiveEmployee),[employees]);
   const activeEmployeeIds=useMemo(()=>new Set(activeEmployees.map(e=>e.id)),[activeEmployees]);
-  const currentDate = today();
-  const hasStarted = (p: Vacation) => Boolean(startOf(p) && endOf(p) && startOf(p) <= currentDate);
-  const hasEnded = (p: Vacation) => hasStarted(p) && endOf(p) <= currentDate;
-  const confirmedLeave = (p: Vacation) => p.completed && hasEnded(p);
+  const [currentDate, setCurrentDate] = useState(todayInSaoPaulo);
+  useEffect(() => {
+    const refreshDate = () => setCurrentDate(todayInSaoPaulo());
+    const timer = window.setInterval(refreshDate, 60_000);
+    window.addEventListener("focus", refreshDate);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshDate);
+    };
+  }, []);
   const groupByAcquisition = (rows: Vacation[]) => {
     const groups = new Map<string, Vacation[]>();
     for (const row of rows) {
@@ -108,9 +129,6 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
     if (historyStatus === "all") return true;
     return Boolean(employee) && (historyStatus === "active") === activeEmployeeIds.has(p.employee_id);
   });
-  const isPaidSettlement = (p: Vacation) => Boolean(p.termination_paid);
-  const hasLeaveDates = (p: Vacation) => !isSettlementOnly(p) && Boolean(startOf(p) && endOf(p)) &&
-    (!isPaidSettlement(p) || Boolean(p.official_gozo_start_date && p.official_gozo_end_date));
   const historyPeriods = companyPeriods.filter(p => !isSettlementOnly(p) || isPaidSettlement(p));
   const historyYears = new Set<string>();
   historyPeriods.filter(p => isVacationLeave(p) && hasLeaveDates(p)).forEach(p => {
@@ -235,15 +253,15 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
     setConfirmDelete(null);await load();
   }
   const entitlements = useMemo<Entitlement[]>(() => {
-    const current = today();
+    const current = currentDate;
     return activeEmployees.flatMap(employee => getVacationCycles(employee, periods, current).map(cycle => {
       const uniqueOfficialBlocks = getRegisteredVacationBlocks(cycle.vacations);
       const officialDays = uniqueOfficialBlocks.reduce((sum, period) => sum + blockDays(period), 0);
       const terminationPaid = cycle.vacations.some(period => period.termination_paid);
       const entitledDays = entitlementOf(cycle.vacations, cycle.acquisitionStart, cycle.acquisitionEnd);
       const status: Entitlement["status"] =
-        terminationPaid || (officialDays >= entitledDays && uniqueOfficialBlocks.every(confirmedLeave)) ||
-          (pj && cycle.vacations.length > 0 && cycle.vacations.every(period => period.completed && (!startOf(period) || hasEnded(period))))
+        terminationPaid || (officialDays >= entitledDays && uniqueOfficialBlocks.every(period => confirmedLeave(period, current))) ||
+          (pj && cycle.vacations.length > 0 && cycle.vacations.every(period => period.completed && (!startOf(period) || hasEnded(period, current))))
           ? "completed"
           : current > cycle.concessionEnd && officialDays < entitledDays ? "overdue"
             : uniqueOfficialBlocks.length ? "scheduled"
@@ -253,7 +271,7 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
     })).filter(period => (!companyFilter || period.employee.company_id === companyFilter) &&
       (!employeeFilter || period.employee.id === employeeFilter))
       .sort((first, second) => first.concessionEnd.localeCompare(second.concessionEnd));
-  }, [activeEmployees, periods, companyFilter, employeeFilter]);
+  }, [activeEmployees, periods, companyFilter, employeeFilter, currentDate]);
   const radarStatus = {
     overdue: { label: "Prazo vencido", tone: "bg-red-100 text-red-800" },
     available: { label: "Direito adquirido", tone: "bg-emerald-100 text-emerald-800" },
@@ -289,7 +307,7 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
       if (daysLeft <= 30) return `Vence em ${daysLeft} ${daysLeft === 1 ? "dia" : "dias"}`;
     }
     if (period.status === "scheduled") {
-      const nextStart = (period.vacations ?? []).map(startOf).filter(date => date && date >= currentDate).sort()[0];
+      const nextStart = (period.vacations ?? []).map(startOf).filter(date => date && date > currentDate).sort()[0];
       if (nextStart) return `Programadas para ${dateLabel(nextStart)}`;
     }
     return radarStatus[period.status].label;
@@ -341,10 +359,18 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
     <div className="divide-y">
       {[...radarPeople.entries()].map(([id, personPeriods]) => {
         const first = personPeriods[0]!;
+        const hasCurrentBlock = personPeriods.some(period =>
+          period.vacations?.some(block => isLeaveInProgress(block, currentDate))
+        );
         return <details key={id} className="group">
           <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8rem] sm:px-5 [&::-webkit-details-marker]:hidden">
             <span className="break-words text-sm font-semibold">{first.employee.full_name}</span>
-            <span className="col-start-1 row-start-2 sm:col-start-2 sm:row-start-1"><span className={`inline-block rounded-full px-2 py-1 text-xs font-medium ${radarStatus[first.status].tone}`}>{radarSituation(first)}</span></span>
+            <span className="col-start-1 row-start-2 flex flex-wrap items-center gap-2 sm:col-start-2 sm:row-start-1">
+              {hasCurrentBlock && <LeaveInProgressBadge />}
+              {(!hasCurrentBlock || first.status !== "scheduled") && (
+                <span className={`inline-block rounded-full px-2 py-1 text-xs font-medium ${radarStatus[first.status].tone}`}>{radarSituation(first)}</span>
+              )}
+            </span>
             <span className="col-start-2 row-start-1 flex items-center justify-end gap-2 whitespace-nowrap text-xs text-muted-foreground sm:col-start-3">
               {personPeriods.length} {personPeriods.length === 1 ? "período" : "períodos"}
               <ChevronDown aria-hidden="true" className="h-4 w-4 group-open:rotate-180" />
@@ -354,7 +380,10 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
             {personPeriods.map(e => (<article key={e.acquisitionStart} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">Período aquisitivo</h3>{!e.vacations?.length&&<span className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground">Nenhum bloco programado</span>}<span className={"rounded-full px-2.5 py-1 text-[11px] font-semibold "+(e.status==="overdue"?"bg-red-100 text-red-800":e.status==="available"||e.status==="completed"?"bg-emerald-100 text-emerald-800":e.status==="scheduled"?"bg-sky-100 text-sky-800":"bg-amber-100 text-amber-800")}>{e.status==="completed"?"Concluído":e.status==="overdue"?"Prazo vencido":e.status==="available"?"Direito adquirido":e.status==="scheduled"?(pj?"Recessos programados":"Férias programadas"):"Em aquisição"}</span></div><p className="mt-1 text-sm text-muted-foreground">Aquisitivo: {dateLabel(e.acquisitionStart)} a {dateLabel(e.acquisitionEnd)}</p><p className="text-sm text-muted-foreground">Concessivo: {dateLabel(e.concessionStart)} a {dateLabel(e.concessionEnd)}</p>{(()=>{const unique=getRegisteredVacationBlocks(e.vacations ?? []);const days=unique.reduce((sum,p)=>sum+blockDays(p),0);return <p className="mt-1 text-xs text-muted-foreground">Direito adquirido: {fmtDays(e.entitledDays??30)} dias · Registrados: {fmtDays(days)} em {unique.length} bloco(s) · Saldo: {fmtDays(Math.max(0,(e.entitledDays??30)-days))} dias</p>})()}{(e.vacations ?? []).filter(p => startOf(p) && endOf(p)).length > 0 && (
   <ul aria-label="Blocos registrados" className="mt-2 space-y-1 border-l-2 border-emerald-200 pl-3 text-xs text-muted-foreground">
     {(e.vacations ?? []).filter(p => startOf(p) && endOf(p)).map(p => (
-      <li key={p.id}>{dateLabel(startOf(p))} a {dateLabel(endOf(p))} · {fmtDays(blockDays(p))} dias{p.completed ? " · Concluído" : ""}</li>
+      <li key={p.id} className="flex flex-wrap items-center gap-2">
+        <span>{dateLabel(startOf(p))} a {dateLabel(endOf(p))} · {fmtDays(blockDays(p))} dias{confirmedLeave(p, currentDate) ? " · Concluído" : ""}</span>
+        {isLeaveInProgress(p, currentDate) && <LeaveInProgressBadge />}
+      </li>
     ))}
   </ul>
 )}{e.status==="available"&&<p className="mt-1 text-xs font-medium text-emerald-700">Aviso para o RH: este funcionário já pode sair de férias.</p>}{e.status==="overdue"&&<p className="mt-1 text-xs font-medium text-red-700">Atenção: o prazo concessivo calculado já terminou.</p>}</div><div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-end">{e.status!=="completed"&&<button data-role-sensitive type="button" onClick={()=>{openNew();setForm(f=>({...f,employee_id:e.employee.id,acquisition_start_date:e.acquisitionStart,acquisition_end_date:e.acquisitionEnd,concession_start_date:e.concessionStart,concession_end_date:e.concessionEnd,...(pj?{entitled_days:String(e.entitledDays??30).replace(".",",")} : {}),title:(pj?"Recesso · período aquisitivo ":"Férias · período aquisitivo ")+dateLabel(e.acquisitionStart)+" a "+dateLabel(e.acquisitionEnd)}));}} className="rounded-sm bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground">{e.status==="scheduled"?"Adicionar bloco":pj?"Programar recesso":"Programar férias"}</button>}{!pj&&(e.vacations?.some(p=>p.termination_paid)||e.status!=="completed")&&<button data-role-sensitive type="button" onClick={()=>void markTerminationPaid(e)} className="rounded-sm border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100">{e.vacations?.some(p=>p.termination_paid)?"Desfazer":"Pago em rescisão"}</button>}</div></article>))}
@@ -417,10 +446,10 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
               const vacationBlocks = [...new Map(leaveBlocks.filter(p => hasLeaveDates(p) && isVacationLeave(p)).map(p => [blockKey(p), p])).values()];
               const registeredDays = vacationBlocks.reduce((sum, p) => sum + blockDays(p), 0);
               const entitledDays = entitlementOf(blocks, period.acquisition_start_date ?? undefined, period.acquisition_end_date ?? undefined);
+              const hasCurrentBlock = leaveBlocks.some(p => isLeaveInProgress(p, currentDate));
               const leaveStatus = (p: Vacation) => !hasLeaveDates(p) ? "Em aberto · sem datas" :
                 startOf(p) > currentDate ? "Programado" :
-                confirmedLeave(p) ? "Concluído" :
-                hasEnded(p) ? "Aguardando confirmação" : "Em andamento";
+                confirmedLeave(p, currentDate) ? "Concluído" : "Aguardando confirmação";
               const periodHeading = (
                 <span className="min-w-0 break-words">
                   <span className="block font-medium">{employeeName(period)}</span>
@@ -446,6 +475,7 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
                   {periodHeading}
                   <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     {settlementBadge}
+                    {hasCurrentBlock && <LeaveInProgressBadge />}
                     {leaveBlocks.length} bloco(s)
                     <ChevronDown aria-hidden="true" className="h-4 w-4 group-open:rotate-180" />
                   </span>
@@ -460,10 +490,13 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
                     <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
                       <div>
                         <p className="font-medium">{isVacationLeave(p) ? (pj ? "Recesso" : "Férias") : (LEAVE_LABELS[p.leave_type || ""] || p.leave_type)}</p>
-                        <p className="text-muted-foreground">
-                          {hasLeaveDates(p) && `${dateLabel(startOf(p))} a ${dateLabel(endOf(p))} · ${fmtDays(blockDays(p))} ${blockDays(p) === 1 ? "dia" : "dias"} · `}
-                          {leaveStatus(p)}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                          <span>
+                            {hasLeaveDates(p) && `${dateLabel(startOf(p))} a ${dateLabel(endOf(p))} · ${fmtDays(blockDays(p))} ${blockDays(p) === 1 ? "dia" : "dias"}`}
+                            {!isLeaveInProgress(p, currentDate) && `${hasLeaveDates(p) ? " · " : ""}${leaveStatus(p)}`}
+                          </span>
+                          {isLeaveInProgress(p, currentDate) && <LeaveInProgressBadge />}
+                        </div>
                         {p.notes && <p className="whitespace-pre-wrap text-muted-foreground">{p.notes}</p>}
                       </div>
                       <div className="flex gap-2">
