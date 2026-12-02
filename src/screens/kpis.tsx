@@ -122,11 +122,11 @@ function daysFmt(value: number) {
 
 function employeeMatches(
   employee: Employee | undefined,
-  selectedEmployees: string[],
+  selectedEmployees: string[] | null,
   selectedDepartment: string,
 ) {
   if (!employee) return false;
-  if (selectedEmployees.length && !selectedEmployees.includes(employee.id)) return false;
+  if (selectedEmployees !== null && !selectedEmployees.includes(employee.id)) return false;
   if (selectedDepartment !== "todos" && employee.department !== selectedDepartment) return false;
   return true;
 }
@@ -145,12 +145,13 @@ export function Kpis() {
   const [selectedMonth, setSelectedMonth] = useState("todos");
   const [selectedDepartment, setSelectedDepartment] = useState("todos");
   const [companyFilter, setCompanyFilter] = useState("");
-  const [selectedEmployees, setSelectedEmployees] = useState<string[]>([]);
+  // null representa todos; [] representa uma seleção vazia.
+  const [selectedEmployees, setSelectedEmployees] = useState<string[] | null>(null);
   const [appliedYear, setAppliedYear] = useState(new Date().getFullYear());
   const [appliedMonth, setAppliedMonth] = useState("todos");
   const [appliedDepartment, setAppliedDepartment] = useState("todos");
   const [appliedCompanyFilter, setAppliedCompanyFilter] = useState("");
-  const [appliedEmployees, setAppliedEmployees] = useState<string[]>([]);
+  const [appliedEmployees, setAppliedEmployees] = useState<string[] | null>(null);
   const [demographicStatusFilter, setDemographicStatusFilter] = useState<"todos" | "ativos" | "inativos">("ativos");
   const [salaryStatusFilter, setSalaryStatusFilter] = useState<"todos" | "ativos" | "inativos">("ativos");
   const [employeeFilterOpen, setEmployeeFilterOpen] = useState(false);
@@ -290,8 +291,26 @@ export function Kpis() {
   );
 
   useEffect(() => {
-    setSelectedEmployees(current => current.filter(id => employeeOptions.some(e => e.id === id)));
+    setSelectedEmployees(current => {
+      if (current === null) return null;
+      const available = current.filter(id => employeeOptions.some(employee => employee.id === id));
+      return available.length === current.length ? current : available;
+    });
   }, [employeeOptions]);
+
+  const selectedEmployeeCount = selectedEmployees?.length ?? employeeOptions.length;
+  const employeeSelectionLabel = selectedEmployeeCount === 0
+    ? "Nenhum funcionário selecionado"
+    : selectedEmployeeCount === employeeOptions.length
+      ? "Todos os funcionários"
+      : `${selectedEmployeeCount} funcionário(s) selecionado(s)`;
+
+  function toggleEmployee(id: string) {
+    setSelectedEmployees(current => {
+      const selectedIds = current ?? employeeOptions.map(employee => employee.id);
+      return selectedIds.includes(id) ? selectedIds.filter(selectedId => selectedId !== id) : [...selectedIds, id];
+    });
+  }
 
   useEffect(() => {
     if (!periods.length) return;
@@ -445,7 +464,7 @@ export function Kpis() {
           for (const row of historicalByMonth.get(String(period.reference_month)) ?? []) {
             const employee = resolveHistoricalEmployee(row);
             if (employee && !allowedEmployeesById.has(employee.id)) continue;
-            if (!employee && (appliedCompanyFilter || appliedEmployees.length ||
+            if (!employee && (appliedCompanyFilter || appliedEmployees !== null ||
               (appliedDepartment !== "todos" && String(row.department_name ?? "").trim() !== appliedDepartment))) continue;
 
             const historicalKey = [String(row.registration ?? "").trim(), normalizeName(row.employee_name)].filter(Boolean).join("|");
@@ -478,7 +497,7 @@ export function Kpis() {
               certificates: certificateMinutes, declarations: Number(source.declaration_minutes || 0) });
             addOvertime(employee, closingOvertime(source), person);
           }
-          const unfiltered = !appliedCompanyFilter && !appliedEmployees.length && appliedDepartment === "todos";
+          const unfiltered = !appliedCompanyFilter && appliedEmployees === null && appliedDepartment === "todos";
           const isValidatedJuly = period.reference_year === 2026 && period.reference_month === 7;
           historicalHeadcounts.set(period.id, unfiltered && isValidatedJuly && roster.size ? 25 : roster.size);
         } else {
@@ -610,11 +629,9 @@ export function Kpis() {
       return;
     }
 
-    const selectedEmployeeSet = new Set(appliedEmployees);
     const allowedEmployees = employees.filter(e =>
       (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) &&
-      employeeMatches(e, [], appliedDepartment) &&
-      (!appliedEmployees.length || selectedEmployeeSet.has(e.id)) &&
+      employeeMatches(e, appliedEmployees, appliedDepartment) &&
       targetPeriods.some(period =>
         (!e.hireDate || e.hireDate <= period.end_date) &&
         (!e.terminationDate || e.terminationDate >= period.start_date)
@@ -691,8 +708,7 @@ export function Kpis() {
 
   const demographicKpiEmployees = employees.filter(e =>
     (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) &&
-    (appliedDepartment === "todos" || e.department === appliedDepartment) &&
-    (!appliedEmployees.length || appliedEmployees.includes(e.id)) &&
+    employeeMatches(e, appliedEmployees, appliedDepartment) &&
     (demographicStatusFilter === "todos" || (demographicStatusFilter === "ativos"
       ? (!e.terminationDate && ["ativo", "active"].includes((e.status || "").toLowerCase()))
       : (Boolean(e.terminationDate) || ["inativo", "inactive"].includes((e.status || "").toLowerCase()))))
@@ -710,8 +726,7 @@ export function Kpis() {
   });
   const salaryKpiEmployees = employees.filter(e =>
     (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) &&
-    (appliedDepartment === "todos" || e.department === appliedDepartment) &&
-    (!appliedEmployees.length || appliedEmployees.includes(e.id)) &&
+    employeeMatches(e, appliedEmployees, appliedDepartment) &&
     (salaryStatusFilter === "todos" || (salaryStatusFilter === "ativos"
       ? (!e.terminationDate && ["ativo", "active"].includes((e.status || "").toLowerCase()))
       : (Boolean(e.terminationDate) || ["inativo", "inactive"].includes((e.status || "").toLowerCase()))))
@@ -870,7 +885,7 @@ export function Kpis() {
             <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2 lg:grid-cols-3 lg:items-end 2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.62fr)_minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1.55fr)_auto]">
               <label className="dp-filter-label">
                 <span>Empresa</span>
-                <CompanyFilter value={companyFilter} onChange={value => { setCompanyFilter(value); setSelectedEmployees([]); setSelectedDepartment("todos"); }} className={companyFilter ? "is-filtered" : ""} />
+                <CompanyFilter value={companyFilter} onChange={value => { setCompanyFilter(value); setSelectedEmployees(null); setSelectedDepartment("todos"); }} className={companyFilter ? "is-filtered" : ""} />
               </label>
               <label className="dp-filter-label">
                 <span>Ano</span>
@@ -894,18 +909,17 @@ export function Kpis() {
               </label>
               <div className="dp-filter-label relative">
                 <label htmlFor="kpi-employee-filter"><span>Funcionários da competência</span></label>
-                <button id="kpi-employee-filter" type="button" aria-haspopup="dialog" aria-expanded={employeeFilterOpen} aria-controls="kpi-employee-options" className={`dp-filter-control dp-filter-select ${selectedEmployees.length ? "is-filtered" : ""}`} onClick={() => setEmployeeFilterOpen(v => !v)} onKeyDown={event => { if (event.key === "Escape") setEmployeeFilterOpen(false); }}>
-                  <span className="truncate">{selectedEmployees.length === 0 ? "Todos os funcionários" : `${selectedEmployees.length} selecionado(s)`}</span>
+                <button id="kpi-employee-filter" type="button" aria-haspopup="dialog" aria-expanded={employeeFilterOpen} aria-controls="kpi-employee-options" className={`dp-filter-control dp-filter-select ${selectedEmployees !== null ? "is-filtered" : ""}`} onClick={() => setEmployeeFilterOpen(v => !v)} onKeyDown={event => { if (event.key === "Escape") setEmployeeFilterOpen(false); }}>
+                  <span className="truncate">{employeeSelectionLabel}</span>
                 </button>
                 {employeeFilterOpen && (
                   <div id="kpi-employee-options" role="dialog" aria-label="Selecionar funcionários da competência" className="kpi-select-popover font-normal text-foreground absolute left-0 right-0 top-[calc(100%+6px)] z-30 max-h-72 overflow-y-auto p-2 text-[13px]">
-                    <label className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-2 hover:bg-[var(--kpi-surface-muted)]">
-                      <input type="checkbox" checked={selectedEmployees.length === 0} onChange={() => setSelectedEmployees([])} />
-                      <span>Todos os funcionários</span>
-                    </label>
+                    <button type="button" onClick={() => setSelectedEmployees(null)} disabled={!employeeOptions.length} className="w-full rounded-sm px-2 py-2 text-left font-semibold text-[var(--kpi-accent)] hover:bg-[var(--kpi-surface-muted)] disabled:opacity-50">
+                      Selecionar todos
+                    </button>
                     {employeeOptions.map(e => (
                       <label key={e.id} className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-2 hover:bg-[var(--kpi-surface-muted)]">
-                        <input type="checkbox" checked={selectedEmployees.includes(e.id)} onChange={() => setSelectedEmployees(current => current.includes(e.id) ? current.filter(id => id !== e.id) : [...current, e.id])} />
+                        <input type="checkbox" checked={selectedEmployees === null || selectedEmployees.includes(e.id)} onChange={() => toggleEmployee(e.id)} />
                         <span className="truncate">{e.name}</span>
                       </label>
                     ))}
@@ -914,7 +928,7 @@ export function Kpis() {
                 )}
               </div>
               {(
-                companyFilter || selectedMonth !== "todos" || selectedDepartment !== "todos" || selectedEmployees.length > 0 ||
+                companyFilter || selectedMonth !== "todos" || selectedDepartment !== "todos" || selectedEmployees !== null ||
                 selectedYear !== defaultKpiYear
               ) && (
                 <button type="button" className="kpi-clear justify-self-start xl:justify-self-end" onClick={() => {
@@ -923,7 +937,7 @@ export function Kpis() {
                   setSelectedMonth("todos"); setAppliedMonth("todos");
                   setSelectedDepartment("todos"); setAppliedDepartment("todos");
                   setCompanyFilter(""); setAppliedCompanyFilter("");
-                  setSelectedEmployees([]); setAppliedEmployees([]);
+                  setSelectedEmployees(null); setAppliedEmployees(null);
                   setEmployeeFilterOpen(false);
                   setRefreshToken(value => value + 1);
                 }}>Limpar filtros</button>
@@ -931,7 +945,7 @@ export function Kpis() {
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--kpi-border)] pt-3">
               <p className="text-[12px] leading-5 text-[var(--kpi-text-muted)]">
-                {selectedEmployees.length ? `${selectedEmployees.length} funcionário(s) selecionado(s)` : "Todos os funcionários da competência"}
+                {employeeSelectionLabel}
                 {companyFilter ? " · Empresa específica" : " · Todas as empresas"}
                 {selectedDepartment !== "todos" ? ` · Setor: ${selectedDepartment}` : ""}
               </p>
@@ -945,7 +959,7 @@ export function Kpis() {
         {activeSection === "demograficos" && (
           <section id="kpi-panel-demograficos" role="tabpanel" aria-labelledby="kpi-tab-demograficos" tabIndex={0} className="mt-6 space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kpi-accent)]">
             {(() => {
-              const base = employees.filter(e => (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) && (appliedDepartment === "todos" || e.department === appliedDepartment) && (!appliedEmployees.length || appliedEmployees.includes(e.id)) && (demographicStatusFilter === "todos" || (demographicStatusFilter === "ativos" ? (!e.terminationDate && ["ativo","active"].includes((e.status || "").toLowerCase())) : (Boolean(e.terminationDate) || ["inativo","inactive"].includes((e.status || "").toLowerCase())))));
+              const base = employees.filter(e => (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) && employeeMatches(e, appliedEmployees, appliedDepartment) && (demographicStatusFilter === "todos" || (demographicStatusFilter === "ativos" ? (!e.terminationDate && ["ativo","active"].includes((e.status || "").toLowerCase())) : (Boolean(e.terminationDate) || ["inativo","inactive"].includes((e.status || "").toLowerCase())))));
               const today = new Date();
               const ageOf = (birth: string) => { const d = new Date(birth + "T00:00:00"); return today.getFullYear() - d.getFullYear() - (today < new Date(today.getFullYear(), d.getMonth(), d.getDate()) ? 1 : 0); };
               const ages = base.filter(e => e.birthDate).map(e => ageOf(e.birthDate as string)).filter(n => n >= 0 && n < 120);
@@ -1098,7 +1112,7 @@ export function Kpis() {
         {activeSection === "salariais" && (
           <section id="kpi-panel-salariais" role="tabpanel" aria-labelledby="kpi-tab-salariais" tabIndex={0} className="mt-6 space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kpi-accent)]">
             {(() => {
-              const base = employees.filter(e => (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) && (appliedDepartment === "todos" || e.department === appliedDepartment) && (!appliedEmployees.length || appliedEmployees.includes(e.id)) && (salaryStatusFilter === "todos" || (salaryStatusFilter === "ativos" ? (!e.terminationDate && ["ativo","active"].includes((e.status || "").toLowerCase())) : (Boolean(e.terminationDate) || ["inativo","inactive"].includes((e.status || "").toLowerCase())))));
+              const base = employees.filter(e => (!appliedCompanyFilter || e.companyId === appliedCompanyFilter) && employeeMatches(e, appliedEmployees, appliedDepartment) && (salaryStatusFilter === "todos" || (salaryStatusFilter === "ativos" ? (!e.terminationDate && ["ativo","active"].includes((e.status || "").toLowerCase())) : (Boolean(e.terminationDate) || ["inativo","inactive"].includes((e.status || "").toLowerCase())))));
               const salaries = base.filter(e => e.salary != null && e.salary > 0).map(e => ({...e, salary: Number(e.salary)}));
               const avg = salaries.length ? salaries.reduce((s,e)=>s+(e.salary||0),0)/salaries.length : 0;
               const totalPayroll = salaries.reduce((s,e)=>s+(e.salary||0),0);
