@@ -12,6 +12,7 @@ import { fetchAllRows } from "@/lib/api/paginated-rows";
 import { todayInSaoPaulo } from "@/lib/period-schedule";
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid, AreaChart, Area, ScatterChart, Scatter, ZAxis } from "recharts";
 
+import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { ScreenBrand } from "@/components/screen-brand";
 type Employee = {
   id: string;
@@ -133,6 +134,7 @@ function employeeMatches(
 
 export function Kpis() {
   const chart = useChartEmployees();
+  const { role } = useAccountIdentity();
   const [metrics, setMetrics] = useState<Metrics>(emptyMetrics);
   const [periods, setPeriods] = useState<Period[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -1186,7 +1188,11 @@ export function Kpis() {
                 </div>
                 <div className="mt-4 grid gap-4 xl:grid-cols-2">
                   <Card className="p-5 xl:col-span-2"><h3 className="font-bold">Salário médio por setor</h3><p className="text-xs text-muted-foreground">Comparação da média salarial entre os setores da seleção.</p>
-                    <div className="mt-3 h-[34rem]"><ResponsiveContainer width="100%" height="100%"><PieChart margin={{top:8,right:12,bottom:8,left:12}}><Pie {...chart.click(deptSalaries, row => chart.show(row.setor, row.people))} data={deptSalaries} dataKey="media" nameKey="setor" cx="50%" cy="43%" outerRadius={150} stroke="#ffffff" strokeWidth={2} labelLine={{stroke:"currentColor",strokeWidth:1.2}} label={({name})=>name} style={{fontSize:12,fontWeight:500}}><Cell fill="#06b6d4"/><Cell fill="#8b5cf6"/><Cell fill="#f97316"/><Cell fill="#22c55e"/><Cell fill="#ec4899"/><Cell fill="#eab308"/><Cell fill="#3b82f6"/><Cell fill="#14b8a6"/><Cell fill="#64748b"/><Cell fill="#a3e635"/></Pie><Tooltip formatter={(value:number)=>[money(value),"Salário médio"]}/><Legend layout="horizontal" verticalAlign="bottom" align="center" iconSize={13} formatter={(value:string)=><span style={{fontSize:"13px",lineHeight:"18px",color:"var(--foreground)"}}>{value}</span>} wrapperStyle={{width:"100%",paddingTop:"10px",paddingLeft:"8px",paddingRight:"8px"}}/></PieChart></ResponsiveContainer></div>
+                    <div className="mt-3 h-[34rem]"><ResponsiveContainer width="100%" height="100%"><PieChart margin={{top:8,right:12,bottom:8,left:12}}><Pie {...chart.click(deptSalaries, row => chart.show(row.setor, row.people.map(person => ({
+                      id: person.id,
+                      name: person.name,
+                      detail: role === "administrador" ? money(person.salary ?? 0) : undefined,
+                    }))))} data={deptSalaries} dataKey="media" nameKey="setor" cx="50%" cy="43%" outerRadius={150} stroke="#ffffff" strokeWidth={2} labelLine={{stroke:"currentColor",strokeWidth:1.2}} label={({name})=>name} style={{fontSize:12,fontWeight:500}}><Cell fill="#06b6d4"/><Cell fill="#8b5cf6"/><Cell fill="#f97316"/><Cell fill="#22c55e"/><Cell fill="#ec4899"/><Cell fill="#eab308"/><Cell fill="#3b82f6"/><Cell fill="#14b8a6"/><Cell fill="#64748b"/><Cell fill="#a3e635"/></Pie><Tooltip formatter={(value:number)=>[money(value),"Salário médio"]}/><Legend layout="horizontal" verticalAlign="bottom" align="center" iconSize={13} formatter={(value:string)=><span style={{fontSize:"13px",lineHeight:"18px",color:"var(--foreground)"}}>{value}</span>} wrapperStyle={{width:"100%",paddingTop:"10px",paddingLeft:"8px",paddingRight:"8px"}}/></PieChart></ResponsiveContainer></div>
                   </Card>
                 </div>
                 <div className="mt-4 grid gap-4 xl:grid-cols-2">

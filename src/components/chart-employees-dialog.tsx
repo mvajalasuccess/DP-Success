@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-export type ChartEmployee = { id: string; name: string };
+export type ChartEmployee = { id: string; name: string; detail?: string };
 type ChartSelection = { title: string; employees: ChartEmployee[] };
 
 export function useChartEmployees() {
@@ -45,7 +45,10 @@ export function ChartEmployeesDialog({ selection, close }: {
             </p>
             <ul className="max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
               {selection.employees.map(employee => (
-                <li key={employee.id} className="px-3 py-2.5 text-sm">{employee.name}</li>
+                <li key={employee.id} className="flex items-baseline justify-between gap-3 px-3 py-2.5 text-sm">
+                  <span>{employee.name}</span>
+                  {employee.detail && <span className="shrink-0 font-semibold tabular-nums">{employee.detail}</span>}
+                </li>
               ))}
             </ul>
           </>

@@ -1,9 +1,11 @@
 // @ts-nocheck -- compact legacy code; strict index-signature checks disabled until refactor
 import {expandAttendance} from "@/lib/historical-attendance-details";
 import {pjDocumentCategories,pjCategory,pjCategoryLabel,pjDocKey,pjRecordCategory} from "@/lib/pj-document-categories";
+import { balancesByEmployee, minutesToHours } from "@/lib/dp-model";
+import { overtimeMinutes } from "@/lib/overtime-composition";
 import {supabase} from "@/integrations/supabase/client";
 const db=supabase as any;
-export const dossierSections=[["identity","Dados cadastrais"],["summary","Resumo funcional"],["events","Histórico de ocorrências"],["medical","Atestados e declarações"],["absence","Faltas e folgas"],["docs","Documentos e vencimentos"],["uniform","Uniformes"],["keys","Chaves"],["equipment","Equipamentos e telefonia"],["access","Controle de acessos"],["returns","Histórico de devoluções e outros itens"],["career","Evolução funcional e salarial"],["timeline","Linha do tempo geral"]] as const;
+export const dossierSections=[["identity","Dados cadastrais"],["summary","Resumo funcional"],["events","Histórico de ocorrências"],["medical","Atestados e declarações"],["absence","Faltas e folgas"],["docs","Documentos e vencimentos"],["uniform","Uniformes"],["keys","Chaves"],["equipment","Equipamentos e telefonia"],["access","Controle de acessos"],["returns","Histórico de devoluções e outros itens"],["career","Evolução funcional e salarial"],["bank","Banco de horas e pagamentos"],["timeline","Linha do tempo geral"]] as const;
 type Section=typeof dossierSections[number][0];
 type Row=Record<string,any>;
 const esc=(v:unknown)=>String(v??"—").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
@@ -20,6 +22,14 @@ async function all(table:string,columns="*",employee?:string){const out:Row[]=[]
 const table=(headers:string[],rows:unknown[][])=>rows.length?'<table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join("")+'</tr>').join("")+'</tbody></table>':'<p class="empty">Nenhum registro encontrado.</p>';
 const sortDate=(a:Row,b:Row,key:string)=>String(a[key]??"").localeCompare(String(b[key]??""));
 const percent=(a:unknown,b:unknown)=>a!=null&&b!=null&&Number(a)>0?((Number(b)/Number(a)-1)*100).toLocaleString("pt-BR",{maximumFractionDigits:2})+"%":"—";
+function recordedPaymentAmount(note: string, label: string): number | null {
+  const field = note.split("|").map(value => value.trim()).find(value => value.startsWith(label + ":"));
+  const amount = field?.slice(label.length + 1).trim().match(/^R\$\s*(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})(?:\s+\(|$)/);
+  if (!amount) return null;
+  const cents = Number(amount[1].replace(/\./g, "")) * 100 + Number(amount[2]);
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
 export async function buildDossier(employeeId:string,sections:Section[],range?:{start:string;end:string},includeCid=false){
  const allowed=new Set(sections);const inRange=(d:unknown)=>!range||typeof d==="string"&&d.slice(0,10)>=range.start&&d.slice(0,10)<=range.end;
  const {data:e,error}=await db.from("employees").select("id,full_name,status,hire_date,termination_date,birth_date,gender,pension_amount,salary,companies(name),positions(name),departments(name),work_schedules(name)").eq("id",employeeId).single();if(error||!e)throw new Error(error?.message||"Funcionário não encontrado.");
@@ -106,6 +116,54 @@ export async function buildDossier(employeeId:string,sections:Section[],range?:{
  add("returns",(inactive?'<h3>Pendências atuais de desligamento</h3>'+assetTable(assets0.filter(r=>r.status==="delivered")):"")+'<h3>Devoluções e revogações</h3>'+assetTable(assets.filter(r=>r.status==="returned"))+'<h3>Outros itens</h3>'+assetTable(assets.filter(r=>r.kind==="other")));
  const salarySeries=career.filter(r=>r.new_salary!=null);
  const chart=()=>{if(!salarySeries.length)return '<p class="empty">Sem salários históricos registrados.</p>';const values=salarySeries.map(r=>Number(r.new_salary));const min=Math.min(...values),max=Math.max(...values);const pts=values.map((v,i)=>[55+(salarySeries.length===1?225:i*450/(salarySeries.length-1)),120-(v-min)/(max-min||1)*90]);return '<svg viewBox="0 0 550 165" role="img" aria-label="Evolução salarial"><path d="M55 15V120H510" stroke="#a8beb8" fill="none"/><text x="4" y="25">'+esc(money(max))+'</text><text x="4" y="120">'+esc(money(min))+'</text><polyline fill="none" stroke="#079a7b" stroke-width="2.5" points="'+pts.map(p=>p.join(",")).join(" ")+'"/>'+pts.map(p=>'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="3" fill="#079a7b"/>').join("")+'<text x="55" y="145">'+esc(date(salarySeries[0].effective_date))+'</text><text text-anchor="end" x="510" y="145">'+esc(date(salarySeries[salarySeries.length-1].effective_date))+'</text></svg>';};
+ if (needs("bank")) {
+  const [balances, bankMovements] = await Promise.all([
+   balancesByEmployee(employeeId),
+   all("bank_hours","id,employee_id,kind,period_id,entry_date,minutes,justification",employeeId),
+  ]);
+  const reversedIds = new Set(bankMovements.flatMap(row => {
+   const match = row.kind === "ajuste" && String(row.justification ?? "").match(/^\[ESTORNO DO PAGAMENTO ([\w-]+)\]/);
+   return match ? [match[1]] : [];
+  }));
+  const selectedBalances = balances.filter(({period}) =>
+   period.start_date <= currentDate &&
+   (!e.termination_date || e.termination_date >= period.start_date) &&
+   (!e.hire_date || e.hire_date <= period.end_date) && overlap(period.start_date,period.end_date));
+  const payments = bankMovements.filter(row => row.kind === "pagamento_he" && inRange(row.entry_date))
+   .sort((a,b) => sortDate(a,b,"entry_date")).map(row => {
+    const note = String(row.justification ?? "");
+    const reversed = note.startsWith("[ESTORNADO]") || reversedIds.has(row.id);
+    const total = recordedPaymentAmount(note,"Valor");
+    const dsr = recordedPaymentAmount(note,"DSR");
+    const overtime = recordedPaymentAmount(note,"Base DSR") ?? (dsr === null ? total : null);
+    return {row,reversed,total,dsr,overtime};
+   });
+  const activePayments = payments.filter(payment => !payment.reversed);
+  const knownPayments = activePayments.filter(payment => payment.total !== null);
+  const totalPaid = knownPayments.reduce((sum,payment) => sum + (payment.total ?? 0),0);
+  const displayMoney = (cents: number | null) => cents === null ? "—" : money(cents / 100);
+  const last = selectedBalances.at(-1);
+  const balanceTable = table(["Competência","Saldo anterior","Créditos registrados","Débitos","Ajustes","Horas baixadas","Saldo acumulado"],
+   selectedBalances.map(({period,composition,adjustment,monthBalance,paymentMinutes,accumulated}) => [
+    date(period.start_date)+" a "+date(period.end_date),minutesToHours(accumulated-monthBalance+paymentMinutes,true),
+    minutesToHours(overtimeMinutes(composition)),minutesToHours(composition.debit),
+    minutesToHours(adjustment,true),minutesToHours(paymentMinutes),minutesToHours(accumulated,true),
+   ]));
+  const paymentTable = table(["Data do pagamento","Competência","Horas","Valor das HE","DSR","Total registrado","Situação"],
+   payments.map(({row,reversed,total,dsr,overtime}) => {
+    const period = balances.find(balance => balance.period.id === row.period_id)?.period;
+    return [date(row.entry_date),period?date(period.start_date)+" a "+date(period.end_date):"—",
+     minutesToHours(Math.abs(Number(row.minutes) || 0)),displayMoney(overtime),displayMoney(dsr),displayMoney(total),
+     reversed?"Estornado":total===null?"Valor indisponível":"Registrado"];
+   }));
+  add("bank",tiles([
+   ["Saldo na última competência exibida",last?minutesToHours(last.accumulated,true):"—"],
+   ["Valor pago registrado no período",knownPayments.length?displayMoney(totalPaid):"—"],
+  ])+'<h3>Saldo por competência</h3>'+balanceTable+
+   '<p class="hint">O saldo segue as regras do Banco de Horas. Cada linha apresenta a competência inteira.</p>'+
+   '<h3>Pagamentos de horas extras</h3>'+paymentTable+
+   (knownPayments.length < activePayments.length ? '<p class="hint">O total em reais inclui os pagamentos com valor disponível.</p>' : ""));
+ }
  add("career",tiles([["Salário na admissão",money(initial)],["Salário atual",money(e.salary)],["Evolução acumulada",percent(initial,e.salary)]])+chart()+table(["Vigência / movimentação","Salário anterior / novo","Aumento","Cargo / departamento","Situação / observações"],career.map(r=>[date(r.effective_date)+" · "+movements[r.movement_type],r.new_salary==null?"—":money(r.previous_salary)+" → "+money(r.new_salary),percent(r.previous_salary,r.new_salary),[r.new_position_id?"Cargo: "+name(positions,r.previous_position_id)+" → "+name(positions,r.new_position_id):"",r.new_department_id?"Departamento: "+name(departments,r.previous_department_id)+" → "+name(departments,r.new_department_id):""].filter(Boolean).join("\n")||"—",(r.applied_at?"Aplicado":r.effective_date>currentDate?"Programado":"Histórico / não aplicado")+(r.notes?"\n"+r.notes:"")])));
  const timeline:{d:string;title:string;detail:string}[]=[];const push=(d:unknown,title:string,detail:string)=>{if(typeof d==="string"&&inRange(d))timeline.push({d:d.slice(0,10),title,detail});};
  push(e.hire_date,"Admissão","Início do vínculo cadastrado");push(e.termination_date,"Desligamento","Término do vínculo cadastrado");

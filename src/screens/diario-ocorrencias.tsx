@@ -8,6 +8,9 @@ import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useAccountIdentity } from "@/hooks/use-account-identity";
+import { fetchAttendanceEvents } from "@/lib/attendance-calendar";
+import { fetchAllRows } from "@/lib/api/paginated-rows";
+import { todayInSaoPaulo } from "@/lib/period-schedule";
 import { CompanyFilter } from "@/components/company-filter";
 
 import { ScreenBrand } from "@/components/screen-brand";
@@ -15,7 +18,7 @@ import { CareerHistory } from "@/components/career-history";
 import { PjOrganization } from "@/components/pj-organization";
 import { isAuditEmployeeActive, type AuditRow } from "@/lib/document-audit-import";
 type Employee = { id: string; full_name: string; status?: string; company_id?: string | null; hire_date?: string | null; termination_date?: string | null };
-type LifeEvent = { id: string; employee_id: string; event_date: string; period_id?: string|null; category: string; direction: "positive"|"negative"|"neutral"; title: string; description: string|null; score: number; is_star: boolean; status: "active"|"void"; employees?: { full_name: string }|null };
+type LifeEvent = { id: string; employee_id: string; event_date: string; period_id?: string|null; category: string; direction: "positive"|"negative"|"neutral"; title: string; description: string|null; score: number; is_star: boolean; status: "active"|"void"; created_by?: string|null; created_at?: string|null; fromAttendance?: boolean; employees?: { full_name: string }|null };
 type DocRecord = { id: string; employee_id: string; document_name: string; catalog_id?: string|null; is_standard?: boolean; no_due_date?: boolean; has_documentation?: boolean; delivery_status?: "not_delivered"|"delivered"; signature_status?: "not_applicable"|"pending"|"signed"; last_completed_on: string|null; due_date: string|null; notes: string|null; status: string; category?: string|null; is_custom?: boolean; employees?: { full_name: string }|null };
 type DocRequirement = { id?: string; employee_id: string; catalog_id: string; is_applicable: boolean; is_required: boolean; requires_signature: boolean };
 const CUSTOM_DOC="__outro__";
@@ -23,7 +26,7 @@ const normCat=(v:string|null|undefined)=>v==="Documentos Pessoais"?"Pessoais":v=
 type DocCatalog = { id: string; name: string; category: string; alert_days: number; active: boolean };
 type ChecklistTemplate = { id: string; process_type: "onboarding"|"offboarding"; title: string; position: number; active: boolean };
 const tabs = [{id:"diario",label:"Ocorrências",icon:BookOpen},{id:"documentos",label:"Documentos e vencimentos",icon:CalendarClock},{id:"checklists",label:"Onboarding e demissão",icon:ClipboardList},{id:"career",label:"Evolução Funcional e Salarial",icon:BookOpen},] as const;
-const today = () => new Date().toISOString().slice(0,10);
+const today = todayInSaoPaulo;
 const dateLabel = (v?: string|null) => v ? v.slice(0,10).split("-").reverse().join("/") : "—";
 const occurrenceTypes = {
   positive: { label: "Positiva", Icon: Star, tone: "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" },
@@ -41,6 +44,7 @@ export function DiarioOcorrencias() {
   const [documentLink,setDocumentLink]=useState<"clt"|"pj">("clt");
   const [employees,setEmployees]=useState<Employee[]>([]);
   const [events,setEvents]=useState<LifeEvent[]>([]);
+  const [authors,setAuthors]=useState<Record<string,string>>({});
   const [periods,setPeriods]=useState<{id:string;start_date:string;end_date:string}[]>([]);
   const [documents,setDocuments]=useState<DocRecord[]>([]);
   const [requirements,setRequirements]=useState<DocRequirement[]>([]);
@@ -94,26 +98,49 @@ export function DiarioOcorrencias() {
 
   async function load(){
     setLoading(true);setError("");setNotice("");
-    const [e,o,d,t,cat,p,req]=await Promise.all([
+    const [e,o,d,t,cat,p,req,attendance]=await Promise.all([
       (supabase as any).from("employees").select("id,full_name,status,company_id,hire_date,termination_date").order("full_name"),
-      (supabase as any).from("employee_life_events").select("*,employees(full_name)").order("event_date",{ascending:false}),
+      fetchAllRows((from,to)=>(supabase as any).from("employee_life_events").select("*,employees(full_name)").order("id").range(from,to)),
       (supabase as any).from("employee_document_records").select("*,employees(full_name)").order("due_date"),
       (supabase as any).from("employee_checklist_templates").select("*").order("position").order("title"),
       (supabase as any).from("employee_document_catalog").select("*").eq("active",true).order("category").order("name"),
       (supabase as any).from("time_periods").select("id,start_date,end_date").order("start_date",{ascending:false}),
-      (supabase as any).from("employee_document_requirements").select("*")
+      (supabase as any).from("employee_document_requirements").select("*"),
+      fetchAttendanceEvents("0001-01-01","9999-12-31"),
     ]);
     if(e.error) setError("Não foi possível carregar funcionários: "+e.error.message);
     else setEmployees(e.data??[]);
     if(o.error||d.error||t.error||cat.error||p.error) setError("O módulo está no repositório, mas parte das tabelas pode ainda não estar aplicada no Supabase. Detalhe: "+(o.error||d.error||t.error||cat.error||p.error).message);
     if(req.error) setError("A configuração individual de documentos ainda não está disponível no banco. Aplique a nova migração do módulo. Detalhe: "+req.error.message);
-    setEvents(o.data??[]);setDocuments(d.data??[]);setTemplates(t.data??[]);setDocCatalog(cat.data??[]);setPeriods(p.data??[]);setRequirements(req.data??[]);
+    const manualEvents=o.data??[];
+    const automaticEvents: LifeEvent[]=attendance.events.map(item=>{
+      const absence=item.kind==="absence";
+      return {
+        id:item.id, employee_id:item.employeeId, event_date:item.start,
+        period_id:item.periodId??(p.data??[]).find(period=>period.start_date<=item.start&&period.end_date>=item.start)?.id??null,
+        category:"Ponto", direction:absence?"negative":"neutral", title:item.title,
+        description:item.end!==item.start?`${dateLabel(item.start)} a ${dateLabel(item.end)}`:null,
+        score:absence?1:0, is_star:false, status:"active", fromAttendance:true,
+      };
+    });
+    if(attendance.errors.length) setError("Parte das ocorrências do Ponto está indisponível: "+attendance.errors[0]?.message);
+    setEvents([...manualEvents,...automaticEvents].sort((a,b)=>b.event_date.localeCompare(a.event_date)||a.id.localeCompare(b.id)));
+    const ids=[...new Set(manualEvents.map(event=>event.created_by).filter(Boolean))];
+    const resolvedAuthors: Record<string,string>={};
+    for(let offset=0;offset<ids.length;offset+=100){
+      const batch=ids.slice(offset,offset+100);
+      const result=await (supabase as any).rpc("diary_occurrence_authors",{author_ids:batch});
+      const lookup=result.error?await supabase.from("profiles").select("id,full_name").in("id",batch):result;
+      for(const author of lookup.data??[]) if(author.full_name?.trim()) resolvedAuthors[author.id]=author.full_name;
+    }
+    setAuthors(resolvedAuthors);
+    setDocuments(d.data??[]);setTemplates(t.data??[]);setDocCatalog(cat.data??[]);setPeriods(p.data??[]);setRequirements(req.data??[]);
     if(periodFilter==="todos"){const current=(p.data??[]).find((item:any)=>item.start_date<=today()&&item.end_date>=today());if(current)setPeriodFilter(current.id);}
     setLoading(false);
   }
   useEffect(()=>{void load();},[]);
   function openNewEvent(){if(!canCreateEvents)return;setEditingEvent(null);setEventForm({...emptyEvent,employee_id:employeeFilter!=="todos"?employeeFilter:""});setError("");setEventOpen(true);}
-  function editEvent(e:LifeEvent){if(!canManageEvents)return;setEditingEvent(e);setEventForm({employee_id:e.employee_id,event_date:e.event_date,category:e.category,direction:e.direction,title:e.title,description:e.description??"",is_star:e.direction==="positive"&&e.score>0});setEventOpen(true);setError("");}
+  function editEvent(e:LifeEvent){if(!canManageEvents||e.fromAttendance)return;setEditingEvent(e);setEventForm({employee_id:e.employee_id,event_date:e.event_date,category:e.category,direction:e.direction,title:e.title,description:e.description??"",is_star:e.direction==="positive"&&e.score>0});setEventOpen(true);setError("");}
   async function saveEvent(){
     if(editingEvent ? !canManageEvents : !canCreateEvents){setError("Sua conta não tem permissão para esta ação.");return;}
     if(loading)return;
@@ -128,7 +155,7 @@ export function DiarioOcorrencias() {
     setLoading(false);if(result.error){setError(/row-level security/i.test(result.error.message)?"Sua conta não tem permissão para salvar esta ocorrência.":result.error.message);return;}setEventOpen(false);setNotice("Ocorrência salva.");await load();
   }
   async function deleteEvent(e:LifeEvent){
-    if(!canManageEvents)return;
+    if(!canManageEvents||e.fromAttendance)return;
     const employeeName=e.employees?.full_name||employees.find(x=>x.id===e.employee_id)?.full_name||"este funcionário";
     if(!window.confirm(`Excluir definitivamente a ocorrência "${e.title}" de ${employeeName}? Esta ação não pode ser desfeita.`))return;
     setError("");setNotice("");
@@ -311,9 +338,10 @@ export function DiarioOcorrencias() {
                         <p className="text-xs text-muted-foreground">{label}{event.direction !== "neutral" && event.category !== "Geral" ? ` · ${event.category}` : ""}</p>
                         <h3 className="mt-1 break-words font-semibold">{event.title}</h3>
                         {event.description && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">{event.description}</p>}
+                        <p className="mt-2 text-xs text-muted-foreground">Lançado por {event.fromAttendance ? "Sistema · Ponto" : (event.created_by && authors[event.created_by]) || "Autor indisponível"}{event.created_at ? ` · ${dateLabel(event.created_at)}` : ""}</p>
                         {event.status === "void" && <p className="mt-1 text-xs text-destructive">Cancelada</p>}
                       </div>
-                      {canManageEvents && (
+                      {canManageEvents && !event.fromAttendance && (
                         <div className="mt-auto flex justify-end gap-1">
                           <button type="button" data-role-sensitive title="Editar ocorrência" aria-label={`Editar ocorrência: ${event.title}`} onClick={() => editEvent(event)} className="rounded-md p-2 hover:bg-muted">
                             <Pencil className="size-4" aria-hidden="true" />

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
 import { fetchAllRows } from "@/lib/api/paginated-rows";
+import { calculateDsr } from "@/lib/dsr";
 import { countWorkingWeekdays } from "@/lib/feriados";
 import { dailyMinutesForPeriod, overtimeDivisorForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
 import { splitPayableOvertime } from "@/lib/overtime-composition";
@@ -583,7 +584,9 @@ const standardReportColumns: Record<string, StandardReportColumn[]> = {
     { header: "Adicional noturno 20% — Quantidade", key: "night20_minutes", width: 29, format: "duration" },
     { header: "Adicional noturno 20% — Valor", key: "night20_value", width: 27, format: "currency" },
     { header: "Total de horas", key: "total_minutes", width: 17, format: "duration" },
-    { header: "Total a pagar", key: "total_value", width: 19, format: "currency" },
+    { header: "Valor das horas extras", key: "total_value", width: 22, format: "currency" },
+    { header: "Valor do DSR", key: "dsr_value", width: 18, format: "currency" },
+    { header: "Total com DSR", key: "value_with_dsr", width: 19, format: "currency" },
   ],
   atestados: [
     { header: "Tipo de registro", key: "tipo", width: 23 },
@@ -940,6 +943,9 @@ export function Relatorios() {
         const balancesById = await balancesByEmployees(
           employeesInPeriod.map((employee: any) => String(employee.id))
         );
+        const holidays = await db.from("holidays").select("holiday_date").eq("is_demo", false);
+        if (holidays.error) throw new Error("Não foi possível consultar os feriados para calcular o DSR.");
+        const holidayDates = new Set<string>((holidays.data ?? []).map((row: { holiday_date: string }) => row.holiday_date));
         const payableRows: any[] = [];
 
         for (const employee of employeesInPeriod) {
@@ -958,10 +964,11 @@ export function Relatorios() {
           const he100Value = (payable100 / 60) * normalHourlyRate * 2;
           const night20Value = (payableNight / 60) * normalHourlyRate * 0.2;
           const totalMinutes = payable60 + payable60Night + payable100 + payableNight;
-          // Soma valores sem arredondar cada parcela em centavos, igual à tela Pagamentos.
-          const totalValue = he60Value + he60NightValue + he100Value + night20Value;
-
           if (totalMinutes <= 0) continue;
+
+          const subtotalCents = Math.round((he60Value + he60NightValue + he100Value + night20Value) * 100);
+          const dsr = calculateDsr(subtotalCents, competence.start_date, competence.end_date, holidayDates);
+          if (!dsr) throw new Error("Não foi possível calcular o DSR para a competência selecionada.");
 
           payableRows.push({
             employee: employee.full_name ?? "",
@@ -974,7 +981,9 @@ export function Relatorios() {
             night20_minutes: Math.round(payableNight),
             night20_value: night20Value,
             total_minutes: Math.round(totalMinutes),
-            total_value: totalValue,
+            total_value: subtotalCents / 100,
+            dsr_value: dsr.amountCents / 100,
+            value_with_dsr: (subtotalCents + dsr.amountCents) / 100,
           });
         }
 
@@ -985,6 +994,14 @@ export function Relatorios() {
         payableRows.sort((a, b) =>
           String(a.employee).localeCompare(String(b.employee), "pt-BR")
         );
+        const totals = payableRows.reduce((sum, row) => ({
+          total_minutes: sum.total_minutes + row.total_minutes,
+          total_value: sum.total_value + Math.round(row.total_value * 100),
+          dsr_value: sum.dsr_value + Math.round(row.dsr_value * 100),
+          value_with_dsr: sum.value_with_dsr + Math.round(row.value_with_dsr * 100),
+        }), { total_minutes: 0, total_value: 0, dsr_value: 0, value_with_dsr: 0 });
+        const totalRow = { employee: "Total geral", total_minutes: totals.total_minutes,
+          total_value: totals.total_value / 100, dsr_value: totals.dsr_value / 100, value_with_dsr: totals.value_with_dsr / 100 };
         const subtitle = "Competência: " + formatDate(competence.start_date) + " a " +
           formatDate(competence.end_date) + "  |  Referência: " +
           String(competence.reference_month).padStart(2, "0") + "/" + competence.reference_year +
@@ -1000,10 +1017,20 @@ export function Relatorios() {
             "Valor HE 100%": row.he100_value,
             "Adicional noturno 20%": Math.floor(row.night20_minutes / 60) + ":" + String(row.night20_minutes % 60).padStart(2, "0"),
             "Valor adicional noturno": row.night20_value,
-            "Total (R$)": row.total_value,
+            "Total de horas": minutesToHours(row.total_minutes),
+            "Valor das horas extras": row.total_value,
+            "Valor do DSR": row.dsr_value,
+            "Total com DSR (R$)": row.value_with_dsr,
           }));
+          pdfRows.push({
+            Funcionário: totalRow.employee, "HE 60%": "", "Valor HE 60%": null,
+            "HE 60% + 20%": "", "Valor HE 60% + 20%": null, "HE 100%": "", "Valor HE 100%": null,
+            "Adicional noturno 20%": "", "Valor adicional noturno": null,
+            "Total de horas": minutesToHours(totalRow.total_minutes), "Valor das horas extras": totalRow.total_value,
+            "Valor do DSR": totalRow.dsr_value, "Total com DSR (R$)": totalRow.value_with_dsr,
+          });
           downloadReportPdf("Horas a pagar", pdfRows, subtitle);
-        } else await downloadStandardReportExcel("horas_pagar", payableRows, subtitle);
+        } else await downloadStandardReportExcel("horas_pagar", [...payableRows, totalRow], subtitle);
         return;
       }
 
