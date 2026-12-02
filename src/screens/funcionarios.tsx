@@ -2,6 +2,9 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Plus, UserRound, BriefcaseBusiness, WalletCards, Pencil, Trash2, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { PjContractAmountEditor } from "@/components/pj-contract-amount-editor";
+import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { supabase } from "@/integrations/supabase/client";
 
 import { ScreenBrand } from "@/components/screen-brand";
@@ -9,6 +12,8 @@ type PjForm = { full_name: string; company_id: string; start_date: string; birth
 const emptyPj: PjForm = {full_name:"",company_id:"",start_date:"",birth_date:"",cnpj:"",activity:"",status:"ativo",end_date:""};
 type PjPerson = PjForm & {id:string};
 export function Employees() {
+  const { role } = useAccountIdentity();
+  const [amountPerson, setAmountPerson] = useState<PjPerson | null>(null);
   const [view,setView]=useState<"clt"|"pj">("clt");
   const [pjPeople,setPjPeople]=useState<PjPerson[]>([]);
   const [pjOpen,setPjOpen]=useState(false);
@@ -280,11 +285,15 @@ export function Employees() {
           <button type="button" onClick={()=>setView("clt")} className={"rounded-sm px-4 py-2 text-sm font-medium "+(view==="clt"?"bg-primary text-primary-foreground":"border")}>Funcionários CLT</button>
           <button type="button" onClick={()=>{setView("pj");void loadPj();}} className={"rounded-sm px-4 py-2 text-sm font-medium "+(view==="pj"?"bg-primary text-primary-foreground":"border")}>Prestadores PJ</button>
         </div>
+        {view === "pj" && role === "administrador" && amountPerson && (
+          <PjContractAmountEditor key={amountPerson.id} person={amountPerson} onClose={() => setAmountPerson(null)}
+            onSaved={() => { setAmountPerson(null); toast.success("Valor do contrato salvo."); }} />
+        )}
         {view==="pj"?<>
           {pjError&&!pjOpen&&<p className="mt-4 rounded-sm border p-3 text-sm text-destructive">{pjError}</p>}
           <Card className="mt-5 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
-              <div><h2 className="font-semibold">Prestadores PJ</h2><p className="text-xs text-muted-foreground">Cadastro exclusivamente organizacional, fora dos indicadores CLT.</p></div>
+              <div><h2 className="font-semibold">Prestadores PJ</h2><p className="text-xs text-muted-foreground">Cadastro e indicadores próprios de prestadores.</p></div>
               <div className="grid w-full min-w-0 gap-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1fr)] lg:max-w-2xl">
                 <input type="search" aria-label="Buscar por nome" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar prestador..." className="dp-filter-control dp-filter-search"/>
                 <select aria-label="Situação" value={statusFilter} onChange={e=>setStatusFilter(e.target.value as "todos"|"ativo"|"inativo")} className="dp-filter-control dp-filter-select"><option value="ativo">Ativos</option><option value="inativo">Inativos</option><option value="todos">Todos</option></select>
@@ -293,7 +302,7 @@ export function Employees() {
             </div>
             <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-muted/60 text-xs text-muted-foreground"><tr>{["Nome completo","Empresa","Atividade","Início","Nascimento","Status","Ações"].map(t=><th data-role-sensitive={t === "Ações" ? "" : undefined} key={t} className="px-4 py-3">{t}</th>)}</tr></thead>
               <tbody className="divide-y">{pjLoading?<tr><td colSpan={7} className="p-6 text-center">Carregando...</td></tr>:pjPeople.filter(p=>(!companyFilter||p.company_id===companyFilter)&&(statusFilter==="todos"||p.status===statusFilter)&&p.full_name.toLowerCase().includes(search.toLowerCase())).map(p=><tr key={p.id}>
-                <td className="px-4 py-3 font-medium">{p.full_name}</td><td className="px-4 py-3">{companies.find(c=>c.id===p.company_id)?.name??"—"}</td><td className="px-4 py-3">{p.activity||"—"}</td><td className="px-4 py-3">{p.start_date?.split("-").reverse().join("/")}</td><td className="px-4 py-3">{p.birth_date?.split("-").reverse().join("/")||"—"}</td><td className="px-4 py-3"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${p.status === "ativo" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{p.status === "ativo" ? "Ativo" : "Inativo"}</span></td><td data-role-sensitive className="px-4 py-3"><div className="flex items-center gap-2"><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>editPj(p)} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50"><Pencil className="h-3.5 w-3.5"/>Editar</button><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>void deletePj(p)} className="inline-flex items-center gap-1 rounded-md border border-destructive/30 px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/5 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5"/>Excluir</button></div></td>
+                <td className="px-4 py-3 font-medium">{p.full_name}</td><td className="px-4 py-3">{companies.find(c=>c.id===p.company_id)?.name??"—"}</td><td className="px-4 py-3">{p.activity||"—"}</td><td className="px-4 py-3">{p.start_date?.split("-").reverse().join("/")}</td><td className="px-4 py-3">{p.birth_date?.split("-").reverse().join("/")||"—"}</td><td className="px-4 py-3"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${p.status === "ativo" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{p.status === "ativo" ? "Ativo" : "Inativo"}</span></td><td data-role-sensitive className="px-4 py-3"><div className="flex flex-wrap items-center gap-2">{role === "administrador" && <button data-role-sensitive type="button" onClick={()=>setAmountPerson(p)} className="rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted">Valor do contrato</button>}<button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>editPj(p)} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50"><Pencil className="h-3.5 w-3.5"/>Editar</button><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>void deletePj(p)} className="inline-flex items-center gap-1 rounded-md border border-destructive/30 px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/5 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5"/>Excluir</button></div></td>
               </tr>)}</tbody></table></div>
           </Card>
         </>:<>

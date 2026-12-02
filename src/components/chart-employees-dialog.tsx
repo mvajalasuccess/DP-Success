@@ -27,21 +27,22 @@ export function useChartEmployees() {
   return { show, click, selection, close: () => setSelection(null) };
 }
 
-export function ChartEmployeesDialog({ selection, close }: {
+export function ChartEmployeesDialog({ selection, close, personLabel = "funcionário" }: {
   selection: ChartSelection | null;
   close: () => void;
+  personLabel?: "funcionário" | "prestador";
 }) {
   return (
     <Dialog open={selection !== null} onOpenChange={open => { if (!open) close(); }}>
       <DialogContent className="w-[calc(100%-2rem)] rounded-xl">
         <DialogHeader>
-          <DialogTitle className="pr-6">Funcionários no gráfico</DialogTitle>
+          <DialogTitle className="pr-6">{personLabel === "prestador" ? "Prestadores no gráfico" : "Funcionários no gráfico"}</DialogTitle>
           <DialogDescription>{selection?.title}</DialogDescription>
         </DialogHeader>
         {selection?.employees.length ? (
           <>
             <p className="text-sm font-medium">
-              {selection.employees.length} {selection.employees.length === 1 ? "funcionário" : "funcionários"}
+              {selection.employees.length} {personLabel}{selection.employees.length === 1 ? "" : "s"}
             </p>
             <ul className="max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
               {selection.employees.map(employee => (
@@ -53,7 +54,7 @@ export function ChartEmployeesDialog({ selection, close }: {
             </ul>
           </>
         ) : (
-          <p className="text-sm text-muted-foreground">Nenhum funcionário identificado para esta seleção.</p>
+          <p className="text-sm text-muted-foreground">Nenhum {personLabel} identificado para esta seleção.</p>
         )}
       </DialogContent>
     </Dialog>
