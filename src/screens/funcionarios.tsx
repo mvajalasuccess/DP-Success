@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/card";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { parseMonthlyContractAmount, pjContractAmounts } from "@/lib/pj-kpis";
+import { fetchAllRows } from "@/lib/api/paginated-rows";
 import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -25,10 +26,19 @@ const emptyPj: PjForm = {
   cnpj: "", activity: "", status: "ativo", end_date: "", monthly_amount: "",
 };
 type PjPerson = Omit<PjForm, "monthly_amount" | "gender"> & { id: string; gender?: string | null };
+const contractCurrency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+
 export function Employees() {
   const { role } = useAccountIdentity();
   const [view,setView]=useState<"clt"|"pj">("clt");
   const [pjPeople,setPjPeople]=useState<PjPerson[]>([]);
+  const canSeePjAmounts = role === "administrador";
+  const [pjContracts, setPjContracts] = useState<{
+    people: PjPerson[];
+    amounts: Map<string, number>;
+    error: string;
+  } | null>(null);
+  const listedContracts = pjContracts?.people === pjPeople ? pjContracts : null;
   const [pjOpen,setPjOpen]=useState(false);
   const [pjId,setPjId]=useState<string|null>(null);
   const [pjForm,setPjForm]=useState<PjForm>(emptyPj);
@@ -39,6 +49,37 @@ export function Employees() {
   const [pjAmountError, setPjAmountError] = useState("");
   const [originalPjAmount, setOriginalPjAmount] = useState<number | null>(null);
   const pendingPjSave = useRef(false);
+
+  useEffect(() => {
+    setPjContracts(null);
+    if (view !== "pj" || !canSeePjAmounts || !pjPeople.length) return;
+
+    let current = true;
+    async function loadContracts() {
+      try {
+        const { data, error } = await fetchAllRows((from, to) => pjContractAmounts()
+          .select("person_id,monthly_amount").order("person_id").range(from, to));
+        if (!current) return;
+        const amounts = new Map<string, number>();
+        for (const { person_id, monthly_amount } of data) {
+          if (monthly_amount != null && Number.isFinite(Number(monthly_amount))) {
+            amounts.set(person_id, Number(monthly_amount));
+          }
+        }
+        const message = error?.code === "PGRST205" || error?.code === "42P01"
+          ? "O valor mensal do contrato ficará disponível após aplicar a migração SQL do cadastro PJ."
+          : error ? "Não foi possível carregar os valores dos contratos PJ." : "";
+        setPjContracts({ people: pjPeople, amounts, error: message });
+      } catch {
+        if (current) {
+          setPjContracts({ people: pjPeople, amounts: new Map(), error: "Não foi possível carregar os valores dos contratos PJ." });
+        }
+      }
+    }
+
+    void loadContracts();
+    return () => { current = false; };
+  }, [view, canSeePjAmounts, pjPeople]);
 
   useEffect(() => {
     if (!pjOpen || !pjId || role !== "administrador") return;
@@ -407,10 +448,55 @@ export function Employees() {
                 <select aria-label="Empresa" value={companyFilter} onChange={e=>setCompanyFilter(e.target.value)} className="dp-filter-control dp-filter-select"><option value="">Todas as empresas</option>{companies.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
               </div>
             </div>
-            <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-muted/60 text-xs text-muted-foreground"><tr>{["Nome completo","Empresa","Atividade","Início","Nascimento","Status","Ações"].map(t=><th data-role-sensitive={t === "Ações" ? "" : undefined} key={t} className="px-4 py-3">{t}</th>)}</tr></thead>
-              <tbody className="divide-y">{pjLoading?<tr><td colSpan={7} className="p-6 text-center">Carregando...</td></tr>:pjPeople.filter(p=>(!companyFilter||p.company_id===companyFilter)&&(statusFilter==="todos"||p.status===statusFilter)&&p.full_name.toLowerCase().includes(search.toLowerCase())).map(p=><tr key={p.id}>
-                <td className="px-4 py-3 font-medium">{p.full_name}</td><td className="px-4 py-3">{companies.find(c=>c.id===p.company_id)?.name??"—"}</td><td className="px-4 py-3">{p.activity||"—"}</td><td className="px-4 py-3">{p.start_date?.split("-").reverse().join("/")}</td><td className="px-4 py-3">{p.birth_date?.split("-").reverse().join("/")||"—"}</td><td className="px-4 py-3"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${p.status === "ativo" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{p.status === "ativo" ? "Ativo" : "Inativo"}</span></td><td data-role-sensitive className="px-4 py-3"><div className="flex flex-wrap items-center gap-2"><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>editPj(p)} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50"><Pencil className="h-3.5 w-3.5"/>Editar</button><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>void deletePj(p)} className="inline-flex items-center gap-1 rounded-md border border-destructive/30 px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/5 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5"/>Excluir</button></div></td>
-              </tr>)}</tbody></table></div>
+            {canSeePjAmounts && listedContracts?.error && (
+              <p role="status" className="border-b px-4 py-3 text-sm text-muted-foreground">{listedContracts.error}</p>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-muted/60 text-xs text-muted-foreground">
+                  <tr>
+                    {["Nome completo", "Empresa", "Atividade", "Início"].map(title => (
+                      <th key={title} scope="col" className="px-4 py-3">{title}</th>
+                    ))}
+                    {canSeePjAmounts && <th scope="col" className="whitespace-nowrap px-4 py-3 text-right">Valor mensal do contrato</th>}
+                    <th scope="col" className="px-4 py-3">Status</th>
+                    {canSeePjAmounts && <th scope="col" data-role-sensitive className="px-4 py-3">Ações</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {pjLoading ? (
+                    <tr><td colSpan={canSeePjAmounts ? 7 : 5} className="p-6 text-center">Carregando...</td></tr>
+                  ) : pjPeople.filter(p =>
+                    (!companyFilter || p.company_id === companyFilter) &&
+                    (statusFilter === "todos" || p.status === statusFilter) &&
+                    p.full_name.toLowerCase().includes(search.toLowerCase())
+                  ).map(p => {
+                    const amount = canSeePjAmounts ? listedContracts?.amounts.get(p.id) : undefined;
+                    return (
+                      <tr key={p.id}>
+                        <td className="px-4 py-3 font-medium">{p.full_name}</td>
+                        <td className="px-4 py-3">{companies.find(c => c.id === p.company_id)?.name ?? "—"}</td>
+                        <td className="px-4 py-3">{p.activity || "—"}</td>
+                        <td className="whitespace-nowrap px-4 py-3">{p.start_date?.split("-").reverse().join("/") || "—"}</td>
+                        {canSeePjAmounts && (
+                          <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
+                            {amount !== undefined ? contractCurrency.format(amount) : listedContracts ? "—" : "…"}
+                          </td>
+                        )}
+                        <td className="px-4 py-3">
+                          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${p.status === "ativo" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>
+                            <span className="h-1.5 w-1.5 rounded-full bg-current" />{p.status === "ativo" ? "Ativo" : "Inativo"}
+                          </span>
+                        </td>
+                        {canSeePjAmounts && (
+                          <td data-role-sensitive className="px-4 py-3"><div className="flex flex-wrap items-center gap-2"><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>editPj(p)} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50"><Pencil className="h-3.5 w-3.5"/>Editar</button><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>void deletePj(p)} className="inline-flex items-center gap-1 rounded-md border border-destructive/30 px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/5 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5"/>Excluir</button></div></td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </Card>
         </>:<>
         {error && <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
