@@ -452,13 +452,13 @@ export function Employees() {
               <p role="status" className="border-b px-4 py-3 text-sm text-muted-foreground">{listedContracts.error}</p>
             )}
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="w-full text-center text-sm">
                 <thead className="bg-muted/60 text-xs text-muted-foreground">
                   <tr>
                     {["Nome completo", "Empresa", "Atividade", "Início"].map(title => (
                       <th key={title} scope="col" className="px-4 py-3">{title}</th>
                     ))}
-                    {canSeePjAmounts && <th scope="col" className="whitespace-nowrap px-4 py-3 text-right">Valor mensal do contrato</th>}
+                    {canSeePjAmounts && <th scope="col" className="whitespace-nowrap px-4 py-3">Valor mensal do contrato</th>}
                     <th scope="col" className="px-4 py-3">Status</th>
                     {canSeePjAmounts && <th scope="col" data-role-sensitive className="px-4 py-3">Ações</th>}
                   </tr>
@@ -479,7 +479,7 @@ export function Employees() {
                         <td className="px-4 py-3">{p.activity || "—"}</td>
                         <td className="whitespace-nowrap px-4 py-3">{p.start_date?.split("-").reverse().join("/") || "—"}</td>
                         {canSeePjAmounts && (
-                          <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
+                          <td className="whitespace-nowrap px-4 py-3 tabular-nums">
                             {amount !== undefined ? contractCurrency.format(amount) : listedContracts ? "—" : "…"}
                           </td>
                         )}
@@ -489,7 +489,7 @@ export function Employees() {
                           </span>
                         </td>
                         {canSeePjAmounts && (
-                          <td data-role-sensitive className="px-4 py-3"><div className="flex flex-wrap items-center gap-2"><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>editPj(p)} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50"><Pencil className="h-3.5 w-3.5"/>Editar</button><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>void deletePj(p)} className="inline-flex items-center gap-1 rounded-md border border-destructive/30 px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/5 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5"/>Excluir</button></div></td>
+                          <td data-role-sensitive className="px-4 py-3"><div className="flex flex-wrap items-center justify-center gap-2"><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>editPj(p)} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50"><Pencil className="h-3.5 w-3.5"/>Editar</button><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>void deletePj(p)} className="inline-flex items-center gap-1 rounded-md border border-destructive/30 px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/5 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5"/>Excluir</button></div></td>
                         )}
                       </tr>
                     );
