@@ -48,8 +48,12 @@ export function ChartEmployeesDialog({ selection, close, personLabel = "funcion√
             <ul className="max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
               {selection.employees.map(employee => (
                 <li key={employee.id} className="flex items-baseline justify-between gap-3 px-3 py-2.5 text-sm">
-                  <span>{employee.name}</span>
-                  {employee.detail && <span className="shrink-0 font-semibold tabular-nums">{employee.detail}</span>}
+                  <span className="min-w-0 flex-1 break-words">{employee.name}</span>
+                  {employee.detail && (
+                    <span className="min-w-0 max-w-[60%] whitespace-pre-line break-words text-right font-semibold tabular-nums">
+                      {employee.detail}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
