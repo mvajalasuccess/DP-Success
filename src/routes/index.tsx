@@ -496,7 +496,8 @@ function DashboardHome() {
   const [selectedPeriodId, setSelectedPeriodId] = useState("");
   const [loadingAttendance, setLoadingAttendance] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [metrics, setMetrics] = useState({ periodId: "", expected: 0, allowances: 0, employees: 0, overtime: 0, absenceDays: 0, certificates: 0, absenteeism: 0, turnover: 0, admissions: 0, terminations: 0, bankBalance: 0, payableBalance: 0, period: "Nenhuma competência" });
+  const [bankTotals, setBankTotals] = useState<{ bankBalance: number; payableBalance: number } | "loading" | "error" | null>("loading");
+  const [metrics, setMetrics] = useState({ periodId: "", expected: 0, allowances: 0, employees: 0, overtime: 0, absenceDays: 0, certificates: 0, absenteeism: 0, turnover: 0, admissions: 0, terminations: 0, period: "Nenhuma competência" });
   const [departments, setDepartments] = useState<Array<{ name: string; minutes: number; contributors: ChartEmployee[] }>>([]);
   const [individualDebits, setIndividualDebits] = useState<Array<ChartEmployee & { minutes: number }>>([]);
   const [occurrenceHours, setOccurrenceHours] = useState<Array<{ name: string; minutes: number; contributors: ChartEmployee[] }>>([]);
@@ -517,6 +518,7 @@ function DashboardHome() {
     let cancelled = false;
     setLoadingAttendance(true);
     setLoadError("");
+    setBankTotals("loading");
     void (async () => {
       const { data: sessionData } = await supabase.auth.getSession();
       if (cancelled) return;
@@ -758,13 +760,14 @@ function DashboardHome() {
           : 0,
         admissions: allEmployees.filter((e: any) => competence && e.hire_date >= competence.start_date && e.hire_date <= competence.end_date).length,
         terminations: allEmployees.filter((e: any) => competence && e.termination_date && e.termination_date >= competence.start_date && e.termination_date <= competence.end_date).length,
-        bankBalance: 0,
-        payableBalance: 0,
         period: periodLabel,
       });
 
       setLoadingAttendance(false);
-      if (!competence) return;
+      if (!competence) {
+        setBankTotals(null);
+        return;
+      }
       const balanceEmployeeIds = allEmployees.filter(employee =>
         (!employee.hire_date || employee.hire_date <= competence.end_date) &&
         (!employee.termination_date || employee.termination_date >= competence.start_date)
@@ -773,15 +776,19 @@ function DashboardHome() {
         console.error("Falha ao carregar o Banco de Horas:", error);
         return null;
       });
-      if (cancelled || !balances) return;
-      const bankTotals = balanceEmployeeIds.reduce((sum, id) => {
+      if (cancelled) return;
+      if (!balances) {
+        setBankTotals("error");
+        return;
+      }
+      const balanceTotals = balanceEmployeeIds.reduce((sum, id) => {
         const rows = balances[id] ?? [];
         return {
           bankBalance: sum.bankBalance + (rows.find(row => row.period.id === competence.id)?.accumulated ?? 0),
           payableBalance: sum.payableBalance + availableForPayment(rows, competence.id),
         };
       }, { bankBalance: 0, payableBalance: 0 });
-      setMetrics(current => ({ ...current, ...bankTotals }));
+      setBankTotals(balanceTotals);
     })().catch((error: unknown) => {
       if (cancelled) return;
       setLoadError(error instanceof Error ? error.message : "Não foi possível carregar a competência.");
@@ -923,7 +930,9 @@ function DashboardHome() {
     ["Funcionários ativos", String(metrics.employees), UsersRound, "ativos na competência"],
     ["Absenteísmo", metrics.expected > 0 ? formatPercentage(metrics.absenteeism) : "Sem dados", CalendarX, `${minutesToHours(metrics.allowances)} de abonos`],
     ["Turnover", metrics.turnover.toFixed(1) + "%", TrendingUp, metrics.admissions + " admissões · " + metrics.terminations + " desligamentos"],
-    ["Banco de horas", fmt(metrics.bankBalance), WalletCards, `acumulado · ${minutesToHours(metrics.payableBalance)} disponível para pagamento`],
+    ["Banco de horas", bankTotals && typeof bankTotals === "object" ? fmt(bankTotals.bankBalance) : "—", WalletCards,
+      bankTotals === "loading" ? "Carregando saldo…" : bankTotals === "error" ? "Falha ao consultar o saldo" :
+        bankTotals ? `acumulado · ${minutesToHours(bankTotals.payableBalance)} disponível para pagamento` : "Sem competência"],
   ] as const;
 
   return (
