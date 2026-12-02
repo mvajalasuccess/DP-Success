@@ -1,19 +1,32 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Plus, UserRound, BriefcaseBusiness, WalletCards, Pencil, Trash2, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { PjContractAmountEditor } from "@/components/pj-contract-amount-editor";
+import { parseMonthlyContractAmount, pjContractAmounts } from "@/lib/pj-kpis";
 import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { supabase } from "@/integrations/supabase/client";
 
 import { ScreenBrand } from "@/components/screen-brand";
-type PjForm = { full_name: string; company_id: string; start_date: string; birth_date: string; cnpj: string; activity: string; status: "ativo" | "inativo"; end_date: string };
-const emptyPj: PjForm = {full_name:"",company_id:"",start_date:"",birth_date:"",cnpj:"",activity:"",status:"ativo",end_date:""};
-type PjPerson = PjForm & {id:string};
+type PjForm = {
+  full_name: string;
+  company_id: string;
+  start_date: string;
+  birth_date: string;
+  gender: string;
+  cnpj: string;
+  activity: string;
+  status: "ativo" | "inativo";
+  end_date: string;
+  monthly_amount: string;
+};
+const emptyPj: PjForm = {
+  full_name: "", company_id: "", start_date: "", birth_date: "", gender: "",
+  cnpj: "", activity: "", status: "ativo", end_date: "", monthly_amount: "",
+};
+type PjPerson = Omit<PjForm, "monthly_amount" | "gender"> & { id: string; gender?: string | null };
 export function Employees() {
   const { role } = useAccountIdentity();
-  const [amountPerson, setAmountPerson] = useState<PjPerson | null>(null);
   const [view,setView]=useState<"clt"|"pj">("clt");
   const [pjPeople,setPjPeople]=useState<PjPerson[]>([]);
   const [pjOpen,setPjOpen]=useState(false);
@@ -22,6 +35,36 @@ export function Employees() {
   const [pjLoading,setPjLoading]=useState(false);
   const [pjSaving,setPjSaving]=useState(false);
   const [pjError,setPjError]=useState("");
+  const [pjAmountLoading, setPjAmountLoading] = useState(false);
+  const [pjAmountError, setPjAmountError] = useState("");
+  const [originalPjAmount, setOriginalPjAmount] = useState<number | null>(null);
+  const pendingPjSave = useRef(false);
+
+  useEffect(() => {
+    if (!pjOpen || !pjId || role !== "administrador") return;
+    let current = true;
+    async function loadAmount() {
+      try {
+        const { data, error } = await pjContractAmounts().select("monthly_amount").eq("person_id", pjId).maybeSingle();
+        if (error) throw error;
+        if (!current) return;
+        const amount = data?.monthly_amount == null ? null : Number(data.monthly_amount);
+        setOriginalPjAmount(amount);
+        setPjForm(form => ({ ...form, monthly_amount: amount === null ? "" : amount.toFixed(2).replace(".", ",") }));
+      } catch (error) {
+        if (!current) return;
+        const missingTable = error && typeof error === "object" && "code" in error &&
+          (error.code === "PGRST205" || error.code === "42P01");
+        setPjAmountError(missingTable
+          ? "Aplique a migração para habilitar o valor do contrato."
+          : "Não foi possível consultar o valor atual. Reabra o cadastro para tentar novamente.");
+      } finally {
+        if (current) setPjAmountLoading(false);
+      }
+    }
+    void loadAmount();
+    return () => { current = false; };
+  }, [pjOpen, pjId, role]);
   async function loadPj(){
     setPjLoading(true);setPjError("");
     try{
@@ -36,27 +79,95 @@ export function Employees() {
     }catch(e){setPjError(e instanceof Error?e.message:String(e));}
     finally{setPjLoading(false);}
   }
-  function editPj(person?:PjPerson){
-    setPjError("");setPjId(person?.id??null);
-    setPjForm(person?{full_name:person.full_name,company_id:person.company_id??"",start_date:person.start_date,birth_date:person.birth_date??"",cnpj:person.cnpj??"",activity:person.activity??"",status:person.status,end_date:person.end_date??""}:{...emptyPj});
+  function editPj(person?: PjPerson) {
+    if (role !== "administrador") return;
+    setPjError("");
+    setPjAmountError("");
+    setPjAmountLoading(Boolean(person));
+    setOriginalPjAmount(null);
+    setPjId(person?.id ?? null);
+    setPjForm(person ? {
+      full_name: person.full_name,
+      company_id: person.company_id ?? "",
+      start_date: person.start_date,
+      birth_date: person.birth_date ?? "",
+      gender: person.gender ?? "",
+      cnpj: person.cnpj ?? "",
+      activity: person.activity ?? "",
+      status: person.status,
+      end_date: person.end_date ?? "",
+      monthly_amount: "",
+    } : emptyPj);
     setPjOpen(true);
   }
-  async function savePj(){
-    if(pjSaving)return;
-    if(!pjForm.full_name.trim()||!pjForm.start_date||!pjForm.company_id){setPjError("Informe nome, empresa e início da prestação de serviços.");return;}
-    if(pjForm.status==="inativo"&&!pjForm.end_date){setPjError("Informe a data de encerramento.");return;}
-    if(pjForm.end_date&&pjForm.end_date<pjForm.start_date){setPjError("O encerramento não pode ser anterior ao início.");return;}
-    const cnpj=pjForm.cnpj.replace(/\D/g,"");
-    if(cnpj&&cnpj.length!==14){setPjError("Confira a quantidade de dígitos do CNPJ.");return;}
-    const payload={...pjForm,full_name:pjForm.full_name.trim(),birth_date:pjForm.birth_date||null,cnpj:cnpj||null,activity:pjForm.activity.trim()||null,end_date:pjForm.status==="inativo"?pjForm.end_date:null};
-    setPjSaving(true);setPjError("");
-    try{
-      const db=supabase as any;
-      const result=pjId?await db.from("pj_people").update(payload).eq("id",pjId).select("id").single():await db.from("pj_people").insert(payload).select("id").single();
-      if(result.error)throw new Error(result.error.message);
-      setPjOpen(false);await loadPj();
-    }catch(e){setPjError(e instanceof Error?e.message:String(e));}
-    finally{setPjSaving(false);}
+
+  async function savePj() {
+    if (role !== "administrador" || pendingPjSave.current || pjAmountLoading) return;
+    if (!pjForm.full_name.trim() || !pjForm.start_date || !pjForm.company_id) {
+      setPjError("Informe nome, empresa e início da prestação de serviços.");
+      return;
+    }
+    if (pjForm.status === "inativo" && !pjForm.end_date) {
+      setPjError("Informe a data de encerramento.");
+      return;
+    }
+    if (pjForm.end_date && pjForm.end_date < pjForm.start_date) {
+      setPjError("O encerramento não pode ser anterior ao início.");
+      return;
+    }
+    const cnpj = pjForm.cnpj.replace(/\D/g, "");
+    if (cnpj && cnpj.length !== 14) {
+      setPjError("Confira a quantidade de dígitos do CNPJ.");
+      return;
+    }
+    const contract = parseMonthlyContractAmount(pjForm.monthly_amount);
+    if (!contract.valid) {
+      setPjError("Informe um valor mensal como 3500,00, sem separador de milhar.");
+      return;
+    }
+    const updateAmount = !pjAmountError && contract.amount !== originalPjAmount;
+    const { gender, monthly_amount: _amount, ...registration } = pjForm;
+    const payload = {
+      ...registration,
+      full_name: pjForm.full_name.trim(),
+      birth_date: pjForm.birth_date || null,
+      cnpj: cnpj || null,
+      activity: pjForm.activity.trim() || null,
+      end_date: pjForm.status === "inativo" ? pjForm.end_date : null,
+    };
+
+    pendingPjSave.current = true;
+    setPjSaving(true);
+    setPjError("");
+    try {
+      const { error } = await supabase.rpc("save_pj_registration", {
+        p_person_id: pjId,
+        p_person: { ...payload, gender: gender || null },
+        p_monthly_amount: contract.amount,
+        p_update_monthly_amount: updateAmount,
+      });
+
+      if (error?.code === "PGRST202") {
+        const originalGender = pjPeople.find(person => person.id === pjId)?.gender ?? "";
+        if (gender !== originalGender || updateAmount) {
+          throw new Error("Aplique a migração para salvar sexo e valor do contrato neste cadastro.");
+        }
+        const result = pjId
+          ? await supabase.from("pj_people").update(payload).eq("id", pjId).select("id").single()
+          : await supabase.from("pj_people").insert(payload).select("id").single();
+        if (result.error) throw new Error(result.error.message);
+      } else if (error) {
+        throw new Error(error.message);
+      }
+
+      setPjOpen(false);
+      await loadPj();
+    } catch (error) {
+      setPjError(error instanceof Error ? error.message : String(error));
+    } finally {
+      pendingPjSave.current = false;
+      setPjSaving(false);
+    }
   }
   async function deletePj(person:PjPerson){
     if(pjSaving||!window.confirm("Excluir o cadastro de "+person.full_name+"? Se houver documentos ou recessos vinculados, inative o cadastro para preservar o histórico."))return;
@@ -285,10 +396,6 @@ export function Employees() {
           <button type="button" onClick={()=>setView("clt")} className={"rounded-sm px-4 py-2 text-sm font-medium "+(view==="clt"?"bg-primary text-primary-foreground":"border")}>Funcionários CLT</button>
           <button type="button" onClick={()=>{setView("pj");void loadPj();}} className={"rounded-sm px-4 py-2 text-sm font-medium "+(view==="pj"?"bg-primary text-primary-foreground":"border")}>Prestadores PJ</button>
         </div>
-        {view === "pj" && role === "administrador" && amountPerson && (
-          <PjContractAmountEditor key={amountPerson.id} person={amountPerson} onClose={() => setAmountPerson(null)}
-            onSaved={() => { setAmountPerson(null); toast.success("Valor do contrato salvo."); }} />
-        )}
         {view==="pj"?<>
           {pjError&&!pjOpen&&<p className="mt-4 rounded-sm border p-3 text-sm text-destructive">{pjError}</p>}
           <Card className="mt-5 overflow-hidden">
@@ -302,7 +409,7 @@ export function Employees() {
             </div>
             <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-muted/60 text-xs text-muted-foreground"><tr>{["Nome completo","Empresa","Atividade","Início","Nascimento","Status","Ações"].map(t=><th data-role-sensitive={t === "Ações" ? "" : undefined} key={t} className="px-4 py-3">{t}</th>)}</tr></thead>
               <tbody className="divide-y">{pjLoading?<tr><td colSpan={7} className="p-6 text-center">Carregando...</td></tr>:pjPeople.filter(p=>(!companyFilter||p.company_id===companyFilter)&&(statusFilter==="todos"||p.status===statusFilter)&&p.full_name.toLowerCase().includes(search.toLowerCase())).map(p=><tr key={p.id}>
-                <td className="px-4 py-3 font-medium">{p.full_name}</td><td className="px-4 py-3">{companies.find(c=>c.id===p.company_id)?.name??"—"}</td><td className="px-4 py-3">{p.activity||"—"}</td><td className="px-4 py-3">{p.start_date?.split("-").reverse().join("/")}</td><td className="px-4 py-3">{p.birth_date?.split("-").reverse().join("/")||"—"}</td><td className="px-4 py-3"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${p.status === "ativo" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{p.status === "ativo" ? "Ativo" : "Inativo"}</span></td><td data-role-sensitive className="px-4 py-3"><div className="flex flex-wrap items-center gap-2">{role === "administrador" && <button data-role-sensitive type="button" onClick={()=>setAmountPerson(p)} className="rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted">Valor do contrato</button>}<button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>editPj(p)} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50"><Pencil className="h-3.5 w-3.5"/>Editar</button><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>void deletePj(p)} className="inline-flex items-center gap-1 rounded-md border border-destructive/30 px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/5 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5"/>Excluir</button></div></td>
+                <td className="px-4 py-3 font-medium">{p.full_name}</td><td className="px-4 py-3">{companies.find(c=>c.id===p.company_id)?.name??"—"}</td><td className="px-4 py-3">{p.activity||"—"}</td><td className="px-4 py-3">{p.start_date?.split("-").reverse().join("/")}</td><td className="px-4 py-3">{p.birth_date?.split("-").reverse().join("/")||"—"}</td><td className="px-4 py-3"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${p.status === "ativo" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{p.status === "ativo" ? "Ativo" : "Inativo"}</span></td><td data-role-sensitive className="px-4 py-3"><div className="flex flex-wrap items-center gap-2"><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>editPj(p)} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50"><Pencil className="h-3.5 w-3.5"/>Editar</button><button data-role-sensitive type="button" disabled={pjSaving} onClick={()=>void deletePj(p)} className="inline-flex items-center gap-1 rounded-md border border-destructive/30 px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/5 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5"/>Excluir</button></div></td>
               </tr>)}</tbody></table></div>
           </Card>
         </>:<>
@@ -353,21 +460,42 @@ export function Employees() {
         </>}
       </main>
 
-      {pjOpen&&<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><Card className="max-h-[90vh] w-full max-w-4xl overflow-y-auto p-5 sm:p-8">
+      {pjOpen && role === "administrador" && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><Card className="max-h-[90vh] w-full max-w-4xl overflow-y-auto p-5 sm:p-8">
         <h2 className="text-xl font-bold">{pjId?"Editar prestador PJ":"Novo prestador PJ"}</h2>
         <p className="mt-1 text-sm text-muted-foreground">Vínculo: Pessoa Jurídica (PJ)</p>
+        <form onSubmit={event => { event.preventDefault(); void savePj(); }}>
         <div className="mt-7 grid gap-y-7 gap-x-10 md:grid-cols-2">
           <label className="grid min-w-0 gap-2 text-sm font-medium md:col-span-2">Nome completo *<input value={pjForm.full_name} onChange={e=>setPjForm({...pjForm,full_name:e.target.value})} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 py-2 font-normal"/></label>
           <label className="grid min-w-0 gap-2 text-sm font-medium">Empresa *<select value={pjForm.company_id} onChange={e=>setPjForm({...pjForm,company_id:e.target.value})} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 py-2 font-normal"><option value="">Selecione</option>{companies.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
           <label className="grid min-w-0 gap-2 text-sm font-medium">Atividade / função<input value={pjForm.activity} onChange={e=>setPjForm({...pjForm,activity:e.target.value})} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 py-2 font-normal"/></label>
           <label className="grid min-w-0 gap-2 text-sm font-medium">Início da prestação de serviços *<input type="date" value={pjForm.start_date} onChange={e=>setPjForm({...pjForm,start_date:e.target.value})} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 py-2 font-normal"/></label>
           <label className="grid min-w-0 gap-2 text-sm font-medium">Data de nascimento<input type="date" value={pjForm.birth_date} onChange={e=>setPjForm({...pjForm,birth_date:e.target.value})} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 py-2 font-normal"/></label>
+          <label className="grid min-w-0 gap-2 text-sm font-medium">
+            Sexo
+            <select value={pjForm.gender} onChange={event => setPjForm(form => ({ ...form, gender: event.target.value }))}
+              className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 py-2 font-normal">
+              <option value="">Não informado</option>
+              <option value="feminino">Feminino</option>
+              <option value="masculino">Masculino</option>
+              <option value="outro">Outro</option>
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-2 text-sm font-medium">
+            Valor mensal do contrato (R$)
+            <input inputMode="decimal" maxLength={13} placeholder="3500,00" value={pjForm.monthly_amount}
+              className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 py-2 font-normal disabled:opacity-50"
+              disabled={pjAmountLoading || pjSaving || Boolean(pjAmountError)}
+              onChange={event => setPjForm(form => ({ ...form, monthly_amount: event.target.value }))} />
+            {pjAmountLoading && <span role="status" className="text-xs font-normal text-muted-foreground">Carregando valor atual…</span>}
+            {pjAmountError && <span role="alert" className="text-xs font-normal text-destructive">{pjAmountError}</span>}
+          </label>
           <label className="grid min-w-0 gap-2 text-sm font-medium">CNPJ<input value={pjForm.cnpj} onChange={e=>setPjForm({...pjForm,cnpj:e.target.value})} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 py-2 font-normal"/></label>
           <label className="grid min-w-0 gap-2 text-sm font-medium">Status<select value={pjForm.status} onChange={e=>setPjForm({...pjForm,status:e.target.value==="inativo"?"inativo":"ativo",end_date:e.target.value==="ativo"?"":pjForm.end_date})} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 py-2 font-normal"><option value="ativo">Ativo</option><option value="inativo">Inativo</option></select></label>
           {pjForm.status==="inativo"&&<label className="grid min-w-0 gap-2 text-sm font-medium">Encerramento *<input type="date" value={pjForm.end_date} onChange={e=>setPjForm({...pjForm,end_date:e.target.value})} className="h-10 w-full min-w-0 rounded-sm border bg-background px-3 py-2 font-normal"/></label>}
         </div>
-        {pjError&&<p className="mt-3 text-sm text-destructive">{pjError}</p>}
-        <div className="mt-8 flex justify-end gap-3 border-t pt-5"><button disabled={pjSaving} onClick={()=>setPjOpen(false)} className="rounded-sm border px-4 py-2 text-sm">Cancelar</button><button data-role-sensitive disabled={pjSaving} onClick={()=>void savePj()} className="rounded-sm bg-primary px-4 py-2 text-sm text-primary-foreground">{pjSaving?"Salvando...":"Salvar prestador"}</button></div>
+        {pjError && <p role="alert" className="mt-3 text-sm text-destructive">{pjError}</p>}
+        <div className="mt-8 flex justify-end gap-3 border-t pt-5"><button type="button" disabled={pjSaving} onClick={()=>setPjOpen(false)} className="rounded-sm border px-4 py-2 text-sm">Cancelar</button><button type="submit" data-role-sensitive disabled={pjSaving || pjAmountLoading} className="rounded-sm bg-primary px-4 py-2 text-sm text-primary-foreground">{pjSaving?"Salvando...":"Salvar prestador"}</button></div>
+        </form>
       </Card></div>}
       {open && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
         <Card className="flex max-h-[calc(100dvh-2rem)] w-full max-w-4xl flex-col overflow-hidden p-0">

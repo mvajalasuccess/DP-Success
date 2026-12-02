@@ -1,7 +1,7 @@
 import { fetchAllRows } from "@/lib/api/paginated-rows";
 import { supabase } from "@/integrations/supabase/client";
 
-export const pjContractAmounts = () => (supabase as any).from("pj_contract_amounts");
+export const pjContractAmounts = () => supabase.from("pj_contract_amounts");
 
 export function parseMonthlyContractAmount(value: string) {
   const input = value.trim();
@@ -17,6 +17,7 @@ export type PjRosterRow = {
   start_date: string;
   end_date: string | null;
   birth_date: string | null;
+  gender?: string | null;
   status: string;
 };
 
@@ -31,11 +32,20 @@ export function pjAge(birthDate: string | null, today: string) {
   return Number.isFinite(years) && years >= 0 && years < 120 ? years : null;
 }
 
+async function fetchPjRoster(today: string) {
+  const columns = "id,full_name,company_id,start_date,end_date,birth_date,status";
+  const roster = await fetchAllRows((from, to) => supabase.from("pj_people")
+    .select(`${columns},gender`).lte("start_date", today).order("id").range(from, to));
+  if (roster.error?.code === "42703" || roster.error?.code === "PGRST204") {
+    return fetchAllRows((from, to) => supabase.from("pj_people")
+      .select(columns).lte("start_date", today).order("id").range(from, to));
+  }
+  return roster;
+}
+
 export async function fetchPjKpiPeople(today: string, includeValues: boolean) {
   const [roster, contracts] = await Promise.all([
-    fetchAllRows((from, to) => supabase.from("pj_people")
-      .select("id,full_name,company_id,start_date,end_date,birth_date,status").lte("start_date", today)
-      .order("id").range(from, to)),
+    fetchPjRoster(today),
     includeValues
       ? fetchAllRows((from, to) => pjContractAmounts().select("person_id,monthly_amount").order("person_id").range(from, to))
       : { data: [], error: null },
@@ -58,7 +68,7 @@ export async function fetchPjKpiPeople(today: string, includeValues: boolean) {
     hireDate: row.start_date,
     terminationDate: row.end_date && row.end_date < today ? row.end_date : null,
     birthDate: row.birth_date,
-    gender: null,
+    gender: row.gender ?? null,
     pensionAmount: 0,
     salary: amounts.get(row.id) ?? null,
     active: isPjActive(row, today),

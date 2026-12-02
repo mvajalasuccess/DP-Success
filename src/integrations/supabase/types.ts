@@ -1666,6 +1666,29 @@ export type Database = {
           },
         ]
       }
+      pj_contract_amounts: {
+        Row: {
+          monthly_amount: number | null
+          person_id: string
+        }
+        Insert: {
+          monthly_amount?: number | null
+          person_id: string
+        }
+        Update: {
+          monthly_amount?: number | null
+          person_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pj_contract_amounts_person_id_fkey"
+            columns: ["person_id"]
+            isOneToOne: true
+            referencedRelation: "pj_people"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pj_people: {
         Row: {
           activity: string | null
@@ -1675,6 +1698,7 @@ export type Database = {
           cpf: string | null
           end_date: string | null
           full_name: string
+          gender: string | null
           id: string
           start_date: string
           status: string
@@ -1687,6 +1711,7 @@ export type Database = {
           cpf?: string | null
           end_date?: string | null
           full_name: string
+          gender?: string | null
           id?: string
           start_date: string
           status?: string
@@ -1699,6 +1724,7 @@ export type Database = {
           cpf?: string | null
           end_date?: string | null
           full_name?: string
+          gender?: string | null
           id?: string
           start_date?: string
           status?: string
@@ -2482,6 +2508,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      save_pj_registration: {
+        Args: {
+          p_person_id: string | null
+          p_person: Json
+          p_monthly_amount: number | null
+          p_update_monthly_amount: boolean
+        }
+        Returns: string
+      }
       admin_update_user_name: {
         Args: { _full_name: string; _user_id: string }
         Returns: undefined
