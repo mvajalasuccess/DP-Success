@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
 import { fetchAllRows } from "@/lib/api/paginated-rows";
+import { compensationMap, fetchEmployeeCompensation } from "@/lib/api/employee-compensation";
+import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { calculateDsr } from "@/lib/dsr";
 import { countWorkingWeekdays } from "@/lib/feriados";
 import { dailyMinutesForPeriod, overtimeDivisorForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
@@ -824,6 +826,7 @@ async function downloadStandardReportExcel(kind: string, rows: any[], subtitle?:
 }
 
 export function Relatorios() {
+  const { role } = useAccountIdentity();
   const [periods, setPeriods] = useState<Period[]>([]);
   const [selectedPeriodId, setSelectedPeriodId] = useState("");
   const [companyFilter, setCompanyFilter] = useState("");
@@ -922,14 +925,22 @@ export function Relatorios() {
 
       if (kind === "horas_pagar") {
         if (!competence) throw new Error("Para Horas a Pagar, selecione uma competência específica; o saldo acumulado não deve ser somado entre períodos.");
+        if (role !== "administrador") throw new Error("O relatório Horas a Pagar contém dados salariais e está disponível somente para administradores.");
 
-        const { data: employeeRows, error: employeeError } = await db
-          .from("employees")
-          .select("id,full_name,salary,registration,status,hire_date,termination_date,company_id,work_schedules(weekly_minutes)")
-          .order("full_name");
+        const [{ data: employeeRows, error: employeeError }, compensation] = await Promise.all([
+          db.from("employees")
+            .select("id,full_name,registration,status,hire_date,termination_date,company_id,work_schedules(weekly_minutes)")
+            .order("full_name"),
+          fetchEmployeeCompensation(),
+        ]);
         if (employeeError) throw employeeError;
+        const salaries = compensationMap(compensation);
+        const employeesWithSalary = (employeeRows ?? []).map((employee: any) => ({
+          ...employee,
+          salary: salaries.get(String(employee.id)) ?? null,
+        }));
 
-        const employeesInPeriod = (employeeRows ?? []).filter((employee: any) =>
+        const employeesInPeriod = employeesWithSalary.filter((employee: any) =>
           (!companyFilter || employee.company_id === companyFilter) &&
           (!employee.hire_date || employee.hire_date <= competence.end_date) &&
           (!employee.termination_date || employee.termination_date >= competence.start_date)

@@ -357,7 +357,7 @@ export function Atestados() {
   }
 
   async function exportFilteredExcel() {
-    const reportRows = getFilteredReportRows();
+    const reportRows: Array<Record<string, any>> = getFilteredReportRows();
     if (!reportRows.length) { setError("Não há registros para exportar com os filtros selecionados."); return; }
     setError("");
     try {
@@ -434,7 +434,7 @@ export function Atestados() {
   }
 
   function exportFilteredPdf() {
-    const reportRows = getFilteredReportRows();
+    const reportRows: Array<Record<string, any>> = getFilteredReportRows();
     if (!reportRows.length) { setError("Não há registros para exportar com os filtros selecionados."); return; }
     setError("");
     const columns = Object.keys(reportRows[0] ?? {});

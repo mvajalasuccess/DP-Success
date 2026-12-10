@@ -35,7 +35,7 @@ function Login() {
     if (!token) return;
     setMode("signup");
     setInvite({ token, role: null, status: "carregando" });
-    void (supabase as any).rpc("scoped_invite_info", { _token: token }).then(({ data }) => {
+    void (supabase as any).rpc("scoped_invite_info", { _token: token }).then(({ data }: { data: Array<{ role: string; status: string }> | null }) => {
       const row = (data ?? [])[0];
       setInvite({ token, role: row?.role ?? null, status: row?.status ?? "invalido" });
     });

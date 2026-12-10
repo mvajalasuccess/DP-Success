@@ -4,6 +4,7 @@ import {pjDocumentCategories,pjCategory,pjCategoryLabel,pjDocKey,pjRecordCategor
 import { balancesByEmployee, minutesToHours } from "@/lib/dp-model";
 import { overtimeMinutes } from "@/lib/overtime-composition";
 import {supabase} from "@/integrations/supabase/client";
+import {fetchEmployeeCompensation} from "@/lib/api/employee-compensation";
 const db=supabase as any;
 export const dossierSections=[["identity","Dados cadastrais"],["summary","Resumo funcional"],["events","Histórico de ocorrências"],["medical","Atestados e declarações"],["absence","Faltas e folgas"],["docs","Documentos e vencimentos"],["uniform","Uniformes"],["keys","Chaves"],["equipment","Equipamentos e telefonia"],["access","Controle de acessos"],["returns","Histórico de devoluções e outros itens"],["career","Evolução funcional e salarial"],["bank","Banco de horas e pagamentos"],["timeline","Linha do tempo geral"]] as const;
 type Section=typeof dossierSections[number][0];
@@ -32,7 +33,9 @@ function recordedPaymentAmount(note: string, label: string): number | null {
 
 export async function buildDossier(employeeId:string,sections:Section[],range?:{start:string;end:string},includeCid=false){
  const allowed=new Set(sections);const inRange=(d:unknown)=>!range||typeof d==="string"&&d.slice(0,10)>=range.start&&d.slice(0,10)<=range.end;
- const {data:e,error}=await db.from("employees").select("id,full_name,status,hire_date,termination_date,birth_date,gender,pension_amount,salary,companies(name),positions(name),departments(name),work_schedules(name)").eq("id",employeeId).single();if(error||!e)throw new Error(error?.message||"Funcionário não encontrado.");
+ const {data:employee,error}=await db.from("employees").select("id,full_name,status,hire_date,termination_date,birth_date,gender,pension_amount,companies(name),positions(name),departments(name),work_schedules(name)").eq("id",employeeId).single();if(error||!employee)throw new Error(error?.message||"Funcionário não encontrado.");
+ const compensation=await fetchEmployeeCompensation(employeeId);
+ const e={...employee,salary:compensation[0]?.salary??null};
  const needs=(...s:Section[])=>s.some(v=>allowed.has(v));
  const [events0,docs0,rules,catalog,assets0,career0,positions,departments]=await Promise.all([
   needs("events","summary","timeline")?all("employee_life_events","*",employeeId):[],

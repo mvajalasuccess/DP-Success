@@ -11,6 +11,7 @@ import { balancesByEmployees, periodForDate, periodRangeLabel, type Period } fro
 import { reconcilePdfCredits } from "@/lib/overtime-composition";
 import { absenteeismRate as calculateAbsenteeismRate, employeeOverlapsPeriod, formatPercentage as pct, groupBy, HISTORICAL_ATTENDANCE_CUTOFF as HISTORICAL_CUTOFF, summarizeAttendance } from "@/lib/attendance-summary";
 import { fetchAllRows } from "@/lib/api/paginated-rows";
+import { compensationMap, fetchEmployeeCompensation } from "@/lib/api/employee-compensation";
 import { todayInSaoPaulo } from "@/lib/period-schedule";
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid, AreaChart, Area, ScatterChart, Scatter, ZAxis } from "recharts";
 
@@ -262,7 +263,7 @@ export function Kpis() {
         { data: holidayRows, error: holidayError },
       ] = await Promise.all([
         db.from("time_periods").select("*").order("start_date", { ascending: false }),
-        db.from("employees").select("id,full_name,registration,department_id,birth_date,salary,gender,pension_amount,hire_date,termination_date,status,work_schedule_id,company_id,departments(name)").order("full_name"),
+        db.from("employees").select("id,full_name,registration,department_id,birth_date,gender,pension_amount,hire_date,termination_date,status,work_schedule_id,company_id,departments(name)").order("full_name"),
         db.from("holidays").select("holiday_date").eq("is_demo", false),
       ]);
 
@@ -292,7 +293,7 @@ export function Kpis() {
           terminationDate: e.termination_date ?? confirmedTerminationDates[normalizedName] ?? null,
           status: e.status ?? "ativo",
           birthDate: e.birth_date ?? null,
-          salary: e.salary == null ? null : Number(e.salary),
+          salary: null,
           gender: e.gender ?? null,
           pensionAmount: Number(e.pension_amount ?? 0),
           workScheduleId: e.work_schedule_id ?? null,
@@ -312,16 +313,39 @@ export function Kpis() {
     })();
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    if (role !== "administrador") {
+      setEmployees(current => current.map(employee => ({ ...employee, salary: null })));
+      return () => { active = false; };
+    }
+    void fetchEmployeeCompensation().then(rows => {
+      if (!active) return;
+      const salaries = compensationMap(rows);
+      setEmployees(current => current.map(employee => ({
+        ...employee,
+        salary: salaries.get(employee.id) ?? null,
+      })));
+    }).catch(() => {
+      if (active) setError("Não foi possível carregar os dados salariais com a permissão de administrador.");
+    });
+    return () => { active = false; };
+  }, [role]);
+
   // Mantém os dados demográficos sincronizados com o cadastro, inclusive quando
   // o gênero ou a data de desligamento forem editados enquanto a tela está aberta.
   useEffect(() => {
     const db = supabase as any;
     const reloadEmployeeDemographics = async () => {
       const { data, error } = await db.from("employees")
-        .select("id,full_name,registration,department_id,birth_date,salary,gender,pension_amount,hire_date,termination_date,status,work_schedule_id,company_id,departments(name)")
+        .select("id,full_name,registration,department_id,birth_date,gender,pension_amount,hire_date,termination_date,status,work_schedule_id,company_id,departments(name)")
         .order("full_name");
       if (error || !data) return;
-      const { data: departmentRows } = await db.from("departments").select("id,name");
+      const [{ data: departmentRows }, compensation] = await Promise.all([
+        db.from("departments").select("id,name"),
+        role === "administrador" ? fetchEmployeeCompensation() : Promise.resolve([]),
+      ]);
+      const salaries = compensationMap(compensation);
       const departmentById = new Map((departmentRows ?? []).map((d: any) => [String(d.id), String(d.name ?? "")]));
       setEmployees(() => data.map((e: any) => ({
             id: String(e.id),
@@ -338,7 +362,7 @@ export function Kpis() {
             } as Record<string, string>)[String(e.full_name ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase()] ?? null,
             status: e.status ?? "ativo",
             birthDate: e.birth_date ?? null,
-            salary: e.salary == null ? null : Number(e.salary),
+            salary: salaries.get(String(e.id)) ?? null,
             gender: e.gender ?? null,
             pensionAmount: Number(e.pension_amount ?? 0),
             workScheduleId: e.work_schedule_id ?? null,
@@ -351,7 +375,7 @@ export function Kpis() {
       })
       .subscribe();
     return () => { void db.removeChannel(channel); };
-  }, []);
+  }, [role]);
 
   const departmentOptions = useMemo(
     () => [...new Set(employees.map(e => e.department).filter(Boolean))].sort(),

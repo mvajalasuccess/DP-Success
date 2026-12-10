@@ -18,7 +18,9 @@ export type EmployeeWithRelations = Employee & {
 };
 
 const SELECT_WITH_RELATIONS = `
-  *,
+  id, registration, full_name, cpf, birth_date, email, phone, hire_date,
+  termination_date, position_id, department_id, manager_id, work_schedule_id,
+  status, notes, is_demo, created_at, updated_at, company_id, gender, pension_amount,
   departments:department_id (name),
   positions:position_id (name),
   work_schedules:work_schedule_id (name, daily_minutes, weekly_minutes, entry_time, break_start, break_end, exit_time, schedule_type),
@@ -71,11 +73,11 @@ export const employeeOptionsQuery = () =>
   });
 
 export async function createEmployee(input: TableInsert<"employees">) {
-  return unwrap(await supabase.from("employees").insert(input).select().single());
+  return unwrap(await supabase.from("employees").insert(input).select("id").single());
 }
 
 export async function updateEmployee(id: string, input: TableUpdate<"employees">) {
-  return unwrap(await supabase.from("employees").update(input).eq("id", id).select().single());
+  return unwrap(await supabase.from("employees").update(input).eq("id", id).select("id").single());
 }
 
 export async function deleteEmployee(id: string) {

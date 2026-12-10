@@ -1,6 +1,8 @@
 import {useEffect,useMemo,useState} from "react";
 import {Card} from "@/components/ui/card";
 import {supabase} from "@/integrations/supabase/client";
+import {compensationMap,fetchEmployeeCompensation} from "@/lib/api/employee-compensation";
+import {useAccountIdentity} from "@/hooks/use-account-identity";
 import {LineChart,Line,XAxis,YAxis,CartesianGrid,Tooltip,ResponsiveContainer} from "recharts";
 import {Pencil,Trash2,Plus,TrendingUp} from "lucide-react";
 const db=supabase as any;
@@ -16,6 +18,7 @@ const display=(n:number|null|undefined)=>n==null?"":Number(n).toLocaleString("pt
 const empty={employee_id:"",effective_date:today(),movement_type:"promocao",previous_salary:"",new_salary:"",previous_position_id:"",new_position_id:"",previous_department_id:"",new_department_id:"",notes:""};
 const field="h-10 min-w-0 rounded-sm border bg-background px-3 text-sm";
 export function CareerHistory({initialEmployee=""}:{initialEmployee?:string}){
+ const {role}=useAccountIdentity();
  const [people,setPeople]=useState<Person[]>([]);
  const [companies,setCompanies]=useState<Option[]>([]);
  const [positions,setPositions]=useState<Option[]>([]);
@@ -41,8 +44,8 @@ export function CareerHistory({initialEmployee=""}:{initialEmployee?:string}){
   const all:any[]=[];
   for(let offset=0;;offset+=500){const {data,error}=await db.from(table).select(columns).order("id").range(offset,offset+499);if(error)throw new Error(error.message);all.push(...(data??[]));if(!data||data.length<500)return all;}
  }
- async function load(){setError("");try{const [p,c,po,d,m]=await Promise.all([readAll("employees","id,full_name,company_id,status,hire_date,salary,position_id,department_id"),readAll("companies","id,name"),readAll("positions","id,name"),readAll("departments","id,name"),readAll("employee_career_history")]);setPeople(p.sort((a,b)=>a.full_name.localeCompare(b.full_name,"pt-BR")));setCompanies(c);setPositions(po);setDepartments(d);setRows(m);}catch(e){setError(e instanceof Error?e.message:String(e));}}
- useEffect(()=>{void load();},[]);
+ async function load(){setError("");try{const [p,c,po,d,m,compensation]=await Promise.all([readAll("employees","id,full_name,company_id,status,hire_date,position_id,department_id"),readAll("companies","id,name"),readAll("positions","id,name"),readAll("departments","id,name"),readAll("employee_career_history"),role==="administrador"?fetchEmployeeCompensation():Promise.resolve([])]);const salaries=compensationMap(compensation);setPeople(p.map(person=>({...person,salary:salaries.get(person.id)??null})).sort((a,b)=>a.full_name.localeCompare(b.full_name,"pt-BR")));setCompanies(c);setPositions(po);setDepartments(d);setRows(m);}catch(e){setError(e instanceof Error?e.message:String(e));}}
+ useEffect(()=>{void load();},[role]);
  const filtered=people.filter(p=>(!company||p.company_id===company)&&(status==="all"||p.status===status));
  const visible=rows.filter(r=>filtered.some(p=>p.id===r.employee_id)&&(!person||r.employee_id===person)).sort((a,b)=>b.effective_date.localeCompare(a.effective_date)||b.created_at.localeCompare(a.created_at));
  const selected=people.find(p=>p.id===person);

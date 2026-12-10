@@ -20,7 +20,7 @@ type Period = {
 };
 
 function defaultRange() {
-  const [year, month, day] = todayInSaoPaulo().split("-").map(Number);
+  const [year = 1970, month = 1, day = 1] = todayInSaoPaulo().split("-").map(Number);
   const firstDayOfNextPeriod = month === 12 && year === 2026 ? 16 : 21;
   const reference = new Date(Date.UTC(year, month - 1 + Number(day >= firstDayOfNextPeriod), 1));
   return standardPeriodRange(reference.getUTCFullYear(), reference.getUTCMonth() + 1);

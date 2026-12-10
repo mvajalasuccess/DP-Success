@@ -740,7 +740,7 @@ function DashboardHome({ canManageDivergences }: { canManageDivergences: boolean
       for (const row of overtimeByPerson) {
         if (!row.minutes) continue;
         const name = departmentByEmployee.get(row.id) ?? "Sem departamento";
-        const department = deptMap.get(name) ?? { name, minutes: 0, contributors: [] };
+        const department: { name: string; minutes: number; contributors: ChartEmployee[] } = deptMap.get(name) ?? { name, minutes: 0, contributors: [] };
         department.minutes += row.minutes;
         department.contributors.push({ id: row.id, name: employeeMap.get(row.id) ?? "Funcionário" });
         deptMap.set(name, department);

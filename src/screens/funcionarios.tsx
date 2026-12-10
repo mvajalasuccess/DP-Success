@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { parseMonthlyContractAmount, pjContractAmounts } from "@/lib/pj-kpis";
 import { fetchAllRows } from "@/lib/api/paginated-rows";
+import { compensationMap, fetchEmployeeCompensation } from "@/lib/api/employee-compensation";
 import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -88,7 +89,7 @@ export function Employees() {
     let current = true;
     async function loadAmount() {
       try {
-        const { data, error } = await pjContractAmounts().select("monthly_amount").eq("person_id", pjId).maybeSingle();
+        const { data, error } = await pjContractAmounts().select("monthly_amount").eq("person_id", pjId ?? "").maybeSingle();
         if (error) throw error;
         if (!current) return;
         const amount = data?.monthly_amount == null ? null : Number(data.monthly_amount);
@@ -183,7 +184,7 @@ export function Employees() {
     setPjSaving(true);
     setPjError("");
     try {
-      const { error } = await supabase.rpc("save_pj_registration", {
+      const { error } = await (supabase as any).rpc("save_pj_registration", {
         p_person_id: pjId,
         p_person: { ...payload, gender: gender || null },
         p_monthly_amount: contract.amount,
@@ -259,7 +260,7 @@ export function Employees() {
     setLoading(true);
     const { data, error } = await (supabase as any)
       .from("employees")
-      .select("id,full_name,birth_date,gender,pension_amount,status,hire_date,termination_date,department_id,position_id,work_schedule_id,salary,company_id,companies(name),departments(name),positions(name),work_schedules(name)")
+      .select("id,full_name,birth_date,gender,pension_amount,status,hire_date,termination_date,department_id,position_id,work_schedule_id,company_id,companies(name),departments(name),positions(name),work_schedules(name)")
       .order("full_name");
     if (error) setError(error.message);
     else setEmployees(data ?? []);
@@ -287,6 +288,22 @@ export function Employees() {
     void loadEmployees();
     void loadFormOptions();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (role !== "administrador") {
+      setEmployees(current => current.map(employee => ({ ...employee, salary: null })));
+      return () => { active = false; };
+    }
+    void fetchEmployeeCompensation().then(rows => {
+      if (!active) return;
+      const salaries = compensationMap(rows);
+      setEmployees(current => current.map(employee => ({ ...employee, salary: salaries.get(employee.id) ?? null })));
+    }).catch(() => {
+      if (active) setError("Não foi possível carregar os salários com a permissão de administrador.");
+    });
+    return () => { active = false; };
+  }, [role]);
 
   function openNew() {
     setError("");

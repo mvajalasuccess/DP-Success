@@ -66,7 +66,7 @@ export function summarizeAttendance(
   {
     weeklyMinutes, occurrences, certificates, timeRecords, debits, manual, holidays,
   }: {
-    weeklyMinutes?: number;
+    weeklyMinutes?: number | undefined;
     occurrences: AttendanceOccurrence[];
     certificates: AttendanceCertificate[];
     timeRecords: TimeRecord[];

@@ -169,7 +169,7 @@ export function Tarefas(){
               <div>
                 <h3 className="mb-2 text-sm font-medium">Checklist</h3>
                 <ul className="space-y-2 text-sm">
-                  {checklists[viewedTask.id].map(item => (
+                  {checklists[viewedTask.id]?.map(item => (
                     <li key={item.id} className="flex items-start gap-2">
                       {item.completed ? <CheckCircle2 aria-label="Concluída" className="size-4 shrink-0 text-primary" /> : <Circle aria-label="Pendente" className="size-4 shrink-0 text-muted-foreground" />}
                       <span>{item.title}</span>

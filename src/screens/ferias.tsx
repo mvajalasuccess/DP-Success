@@ -277,10 +277,11 @@ function VacationView({pj,vacationLink,setVacationLink}:{pj:boolean;vacationLink
     available: { label: "Direito adquirido", tone: "bg-emerald-100 text-emerald-800" },
     acquisition: { label: "Em aquisição", tone: "bg-amber-100 text-amber-900" },
     scheduled: { label: pj ? "Recessos programados" : "Férias programadas", tone: "bg-sky-100 text-sky-800" },
+    completed: { label: "Concluído", tone: "bg-emerald-100 text-emerald-800" },
   };
   type RadarStatus = keyof typeof radarStatus;
-  const cardStatuses: RadarStatus[] = ["overdue", "available", "acquisition", "scheduled"];
-  const priority: Record<RadarStatus, number> = { overdue: 0, available: 1, scheduled: 2, acquisition: 3 };
+  const cardStatuses: Array<Exclude<RadarStatus, "completed">> = ["overdue", "available", "acquisition", "scheduled"];
+  const priority: Record<RadarStatus, number> = { overdue: 0, available: 1, scheduled: 2, acquisition: 3, completed: 4 };
   const radarPeriods = entitlements.filter(
     (period): period is Entitlement & { status: RadarStatus } =>
       period.status !== "completed"

@@ -139,7 +139,7 @@ export function DiarioOcorrencias() {
     setLoading(false);
   }
   useEffect(()=>{void load();},[]);
-  function openNewEvent(){if(!canCreateEvents)return;setEditingEvent(null);setEventForm({...emptyEvent,employee_id:employeeFilter!=="todos"?employeeFilter:""});setError("");setEventOpen(true);}
+  function openNewEvent(){if(!canCreateEvents)return;setEditingEvent(null);setEventForm({...emptyEvent,direction:canManageEvents?"positive":"neutral",employee_id:employeeFilter!=="todos"?employeeFilter:""});setError("");setEventOpen(true);}
   function editEvent(e:LifeEvent){if(!canManageEvents||e.fromAttendance)return;setEditingEvent(e);setEventForm({employee_id:e.employee_id,event_date:e.event_date,category:e.category,direction:e.direction,title:e.title,description:e.description??"",is_star:e.direction==="positive"&&e.score>0});setEventOpen(true);setError("");}
   async function saveEvent(){
     if(editingEvent ? !canManageEvents : !canCreateEvents){setError("Sua conta não tem permissão para esta ação.");return;}
@@ -148,9 +148,10 @@ export function DiarioOcorrencias() {
     setLoading(true);const user=await (supabase as any).auth.getUser();
     if(user.error||!user.data?.user?.id){setLoading(false);setError("Sessão inválida. Entre novamente.");return;}
     const period=periods.find(p=>eventForm.event_date>=p.start_date&&eventForm.event_date<=p.end_date);
-    const hasStar = eventForm.direction === "positive" && eventForm.is_star;
-    const score = eventForm.direction === "negative" || hasStar ? 1 : 0;
-    const payload={employee_id:eventForm.employee_id,event_date:eventForm.event_date,period_id:period?.id??null,category:eventForm.category.trim()||"Geral",direction:eventForm.direction,title:eventForm.title.trim(),description:eventForm.description.trim()||null,score,is_star:hasStar,source:"manual",...(editingEvent?{}:{created_by:user.data.user.id})};
+    const direction = canManageEvents ? eventForm.direction : "neutral";
+    const hasStar = canManageEvents && direction === "positive" && eventForm.is_star;
+    const score = canManageEvents && (direction === "negative" || hasStar) ? 1 : 0;
+    const payload={employee_id:eventForm.employee_id,event_date:eventForm.event_date,period_id:period?.id??null,category:eventForm.category.trim()||"Geral",direction,title:eventForm.title.trim(),description:eventForm.description.trim()||null,score,is_star:hasStar,source:"manual",...(editingEvent?{}:{created_by:user.data.user.id})};
     const result=editingEvent?await (supabase as any).from("employee_life_events").update(payload).eq("id",editingEvent.id):await (supabase as any).from("employee_life_events").insert(payload);
     setLoading(false);if(result.error){setError(/row-level security/i.test(result.error.message)?"Sua conta não tem permissão para salvar esta ocorrência.":result.error.message);return;}setEventOpen(false);setNotice("Ocorrência salva.");await load();
   }
@@ -475,7 +476,7 @@ export function DiarioOcorrencias() {
               </label>
             </div>
 
-            <fieldset>
+            {canManageEvents ? <fieldset>
               <legend className="mb-2 text-sm font-medium">Tipo</legend>
               <div className="grid grid-cols-3 gap-2">
                 {Object.entries(occurrenceTypes).map(([direction, { label, Icon, tone }]) => (
@@ -495,7 +496,7 @@ export function DiarioOcorrencias() {
                   </label>
                 ))}
               </div>
-            </fieldset>
+            </fieldset> : <p className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">Sua ocorrência será registrada como informativa, sem pontuação.</p>}
 
             <label className="grid gap-1.5 text-sm font-medium">
               Título

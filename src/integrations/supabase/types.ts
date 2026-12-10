@@ -2771,6 +2771,13 @@ export type Database = {
         Args: { _credit_ids: string[]; _debit_ids: string[] }
         Returns: undefined
       }
+      employee_compensation: {
+        Args: { p_employee_id?: string }
+        Returns: {
+          employee_id: string
+          salary: number
+        }[]
+      }
       ensure_user_setup: {
         Args: { _email?: string; _full_name?: string }
         Returns: Database["public"]["Enums"]["app_role"]

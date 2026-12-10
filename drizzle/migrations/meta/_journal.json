@@ -64,6 +64,13 @@
       "when": 1795098823990,
       "tag": "0008_pj_read_for_all_users",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796914266595,
+      "tag": "0009_protect_salaries_and_diary_scores",
+      "breakpoints": true
     }
   ]
 }

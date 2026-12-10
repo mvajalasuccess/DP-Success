@@ -4,6 +4,8 @@ import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScreenShell } from "@/components/screen-shell";
 import { supabase } from "@/integrations/supabase/client";
+import { compensationMap, fetchEmployeeCompensation } from "@/lib/api/employee-compensation";
+import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { calculateLiability, type LiabilityEmployee } from "@/lib/liability-estimates";
 import type { Vacation } from "@/lib/vacation-periods";
@@ -41,6 +43,7 @@ async function loadRows<T>(table: "employees" | "vacation_periods" | "companies"
 }
 
 export function Passivos() {
+  const { role } = useAccountIdentity();
   const [today] = useState(() => new Intl.DateTimeFormat("sv-SE", {
     timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(new Date()));
@@ -59,12 +62,14 @@ export function Passivos() {
   useEffect(() => {
     let disposed = false;
     void Promise.all([
-      loadRows<LiabilityEmployee>("employees", "id,full_name,status,hire_date,termination_date,company_id,salary"),
+      loadRows<LiabilityEmployee>("employees", "id,full_name,status,hire_date,termination_date,company_id"),
       loadRows<Vacation>("vacation_periods", "id,employee_id,start_date,end_date,official_gozo_start_date,official_gozo_end_date,acquisition_start_date,acquisition_end_date,concession_start_date,concession_end_date,entitled_days,days_quantity,leave_type,termination_paid,notes"),
       loadRows<Company>("companies", "id,name"),
-    ]).then(([staff, records, organizations]) => {
+    ]).then(async ([staff, records, organizations]) => {
+      const compensation = role === "administrador" ? await fetchEmployeeCompensation() : [];
       if (disposed) return;
-      setEmployees(staff);
+      const salaries = compensationMap(compensation);
+      setEmployees(staff.map(employee => ({ ...employee, salary: salaries.get(employee.id) ?? null })));
       setVacations(records);
       setCompanies(organizations.sort((first, second) => first.name.localeCompare(second.name, "pt-BR")));
     }).catch(() => {
@@ -73,7 +78,7 @@ export function Passivos() {
       if (!disposed) setLoading(false);
     });
     return () => { disposed = true; };
-  }, []);
+  }, [role]);
 
   const companiesById = useMemo(() => new Map(companies.map(item => [item.id, item.name])), [companies]);
   const estimates = useMemo(() => {

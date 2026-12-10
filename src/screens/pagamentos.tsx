@@ -5,6 +5,8 @@ import { Card } from "@/components/ui/card";
 import { ScreenShell } from "@/components/screen-shell";
 import { supabase } from "@/integrations/supabase/client";
 import { CompanyFilter } from "@/components/company-filter";
+import { compensationMap, fetchEmployeeCompensation } from "@/lib/api/employee-compensation";
+import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { calculateDsr } from "@/lib/dsr";
 import { overtimeDivisorForPeriod, todayInSaoPaulo } from "@/lib/period-schedule";
 import { availableForPayment, balancesByEmployee, emptyComposition, minutesToHours, type PeriodBalance } from "@/lib/dp-model";
@@ -26,6 +28,7 @@ function periodLabel(p: Period) {
 }
 
 export function Payments() {
+  const { role } = useAccountIdentity();
   const [periods, setPeriods] = useState<Period[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [periodId, setPeriodId] = useState("");
@@ -83,12 +86,17 @@ export function Payments() {
     try {
       const [periodResult, employeeResult] = await Promise.all([
         supabase.from("time_periods").select("*").order("start_date", { ascending: false }),
-        (supabase as any).from("employees").select("id,full_name,company_id,salary,work_schedule_id,status,hire_date,termination_date,work_schedules(weekly_minutes)").order("full_name"),
+        (supabase as any).from("employees").select("id,full_name,company_id,work_schedule_id,status,hire_date,termination_date,work_schedules(weekly_minutes)").order("full_name"),
       ]);
       if (periodResult.error) throw new Error(periodResult.error.message);
       if (employeeResult.error) throw new Error(employeeResult.error.message);
       const nextPeriods = (periodResult.data ?? []) as Period[];
-      const nextEmployees = (employeeResult.data ?? []) as unknown as Employee[];
+      const compensation = role === "administrador" ? await fetchEmployeeCompensation() : [];
+      const salaries = compensationMap(compensation);
+      const nextEmployees = (employeeResult.data ?? []).map((employee: any) => ({
+        ...employee,
+        salary: salaries.get(String(employee.id)) ?? null,
+      })) as Employee[];
       setPeriods(nextPeriods);
       setEmployees(nextEmployees);
       if (!periodId && nextPeriods[0]) setPeriodId((nextPeriods.find(p => p.start_date <= todayInSaoPaulo()) ?? nextPeriods[0]).id);
@@ -102,7 +110,7 @@ export function Payments() {
     } finally {
       setLoading(false);
     }
-  }, [periodId, employeeId]);
+  }, [periodId, employeeId, role]);
 
   useEffect(() => { void loadBase(); }, [loadBase]);
 

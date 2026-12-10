@@ -31,7 +31,7 @@ async function loadMonthEvents(year: number, month: number) {
     const calendarEnd=dateKey(year,month,new Date(year,month+1,0).getDate());
     const [attendance,emp,hol,tasks,docs,manual]=await Promise.all([
       fetchAttendanceEvents(calendarStart,calendarEnd,true),
-      (supabase as any).from("employees").select("*").order("full_name"),
+      (supabase as any).from("employees").select("id,full_name,birth_date,status,termination_date").order("full_name"),
       (supabase as any).from("holidays").select("*"),
       (supabase as any).from("tasks").select("id,title,category,due_date,status").neq("status","done").not("due_date","is",null),
       (supabase as any).from("employee_document_records").select("id,employee_id,document_name,due_date,status,employees(full_name),employee_document_catalog(alert_days,category)").not("due_date","is",null).eq("status","active"),
@@ -71,9 +71,9 @@ async function loadMonthEvents(year: number, month: number) {
       readPj("pj_recesses"),
     ]);
     const labels = ["Prestadores PJ", "Documentos PJ", "Recessos PJ"];
-    const [people, pjDocs, recesses] = pjResults.map((result, index) => {
+    const [people = [], pjDocs = [], recesses = []] = pjResults.map((result, index) => {
       if (result.status === "fulfilled") return result.value;
-      unavailable.push(labels[index]);
+      unavailable.push(labels[index] ?? "Dados PJ");
       return [];
     });
     if (people.length) {
@@ -186,7 +186,7 @@ export function PlanejamentoMensal() {
       const payload={title:form.title.trim(),kind:form.kind,start_date:form.start_date,end_date:form.end_date,detail:form.detail.trim()};
       const response=await (remove?table.delete().eq("id",form.id):form.id?table.update(payload).eq("id",form.id):table.insert(payload)).select("id").single();
       if(response.error||!response.data)throw new Error(response.error?.message||"Não foi possível salvar.");
-      if(!remove){const [y,m]=form.start_date.split("-").map(Number);setYear(y);setMonth(m-1);setSelectedDay(form.start_date);}
+      if(!remove){const [y,m]=form.start_date.split("-").map(Number);if(y!==undefined&&m!==undefined){setYear(y);setMonth(m-1);}setSelectedDay(form.start_date);}
       setForm(null);setRevision(v=>v+1);
     }catch(e){setFormError(e instanceof Error?e.message:String(e));}
     finally{pending.current=false;setSaving(false);}

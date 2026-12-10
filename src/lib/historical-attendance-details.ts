@@ -1,5 +1,5 @@
 // @ts-nocheck -- compact legacy code; strict index-signature checks disabled until refactor
-export type AttendanceDetail={id:string;start:string;end:string;days?:number;minutes?:number;category:string;cid?:string;notes:string};
+export type AttendanceDetail={id:string;start:string;end:string;days?:number|undefined;minutes?:number;category:string;cid?:string;notes:string};
 export type AttendanceKind="atestado"|"declaracao";
 type Row=Record<string,any>;
 export function attendanceDetails(row:Row,kind:AttendanceKind):AttendanceDetail[]{
