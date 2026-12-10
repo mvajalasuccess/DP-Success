@@ -31,6 +31,7 @@ const DiarioOcorrencias = lazy(() => import("@/screens/diario-ocorrencias").then
 const ImportarCartaoPonto = lazy(() => import("@/screens/importar-cartao-ponto").then(m => ({ default: m.ImportarCartaoPonto })));
 const Ferias = lazy(() => import("@/screens/ferias").then(m => ({ default: m.Ferias })));
 const Passivos = lazy(() => import("@/screens/passivos").then(m => ({ default: m.Passivos })));
+const Auditoria = lazy(() => import("@/screens/auditoria").then(m => ({ default: m.Auditoria })));
 const PontoAvulso = lazy(() => import("@/screens/ponto-avulso").then(m => ({ default: m.PontoAvulso })));
 import { absenteeismRate, employeeOverlapsPeriod, formatPercentage, groupBy, HISTORICAL_ATTENDANCE_CUTOFF, summarizeAttendance } from "@/lib/attendance-summary";
 import { fetchAllRows } from "@/lib/api/paginated-rows";
@@ -50,13 +51,13 @@ export const Route = createFileRoute("/")({
   component: Dashboard,
 });
 
-type ScreenKey = "dashboard" | "empresas" | "funcionarios" | "cargos" | "departamentos" | "jornadas-escalas" | "fechamento-ponto" | "lancamentos" | "banco-horas" | "pagamentos" | "atestados" | "ocorrencias" | "comparativos" | "kpis" | "relatorios" | "parametros" | "tarefas" | "planejamento-mensal" | "diario-ocorrencias" | "importar-cartao-ponto" | "ferias" | "ponto-avulso" | "passivos";
+type ScreenKey = "dashboard" | "empresas" | "funcionarios" | "cargos" | "departamentos" | "jornadas-escalas" | "fechamento-ponto" | "lancamentos" | "banco-horas" | "pagamentos" | "atestados" | "ocorrencias" | "comparativos" | "kpis" | "relatorios" | "parametros" | "tarefas" | "planejamento-mensal" | "diario-ocorrencias" | "importar-cartao-ponto" | "ferias" | "ponto-avulso" | "passivos" | "auditoria";
 
 const screenComponents = {
   empresas: Companies, funcionarios: Employees, cargos: Positions, departamentos: Departments, "jornadas-escalas": Schedules,
   "fechamento-ponto": PointClosing, lancamentos: Launches, "banco-horas": BankHours, pagamentos: Payments,
   atestados: Atestados, ocorrencias: Ocorrencias, comparativos: Comparativos, kpis: Kpis,
-  relatorios: Relatorios, parametros: Parametros, tarefas: Tarefas, "planejamento-mensal": PlanejamentoMensal, "diario-ocorrencias": DiarioOcorrencias, "importar-cartao-ponto": ImportarCartaoPonto, ferias: Ferias, "ponto-avulso": PontoAvulso, passivos: Passivos,
+  relatorios: Relatorios, parametros: Parametros, tarefas: Tarefas, "planejamento-mensal": PlanejamentoMensal, "diario-ocorrencias": DiarioOcorrencias, "importar-cartao-ponto": ImportarCartaoPonto, ferias: Ferias, "ponto-avulso": PontoAvulso, passivos: Passivos, auditoria: Auditoria,
 };
 
 
@@ -68,7 +69,7 @@ function fmt(minutes: number) {
 
 function getScreenFromUrl(search: string): ScreenKey {
   const value = new URLSearchParams(search).get("tela") as ScreenKey | null;
-  const validScreens: ScreenKey[] = ["dashboard", "empresas", "funcionarios", "cargos", "departamentos", "jornadas-escalas", "fechamento-ponto", "lancamentos", "banco-horas", "pagamentos", "atestados", "ocorrencias", "comparativos", "kpis", "relatorios", "parametros", "tarefas", "planejamento-mensal", "diario-ocorrencias", "importar-cartao-ponto", "ferias", "ponto-avulso", "passivos"];
+  const validScreens: ScreenKey[] = ["dashboard", "empresas", "funcionarios", "cargos", "departamentos", "jornadas-escalas", "fechamento-ponto", "lancamentos", "banco-horas", "pagamentos", "atestados", "ocorrencias", "comparativos", "kpis", "relatorios", "parametros", "tarefas", "planejamento-mensal", "diario-ocorrencias", "importar-cartao-ponto", "ferias", "ponto-avulso", "passivos", "auditoria"];
   return value && validScreens.includes(value) ? value : PLANNING_SCREEN;
 }
 
@@ -81,7 +82,7 @@ function Dashboard() {
   const [accessRole, setAccessRole] = useState<string | null | undefined>(undefined);
   const [allowedScreens,setAllowedScreens]=useState<string[]>([]);
   const isConsulta = accessRole !== "administrador";
-  const canView=(key:ScreenKey)=>accessRole==="administrador" || (accessRole==="convidado" && allowedScreens.includes(key) && key!=="parametros");
+  const canView=(key:ScreenKey)=>accessRole==="administrador" || (accessRole==="convidado" && allowedScreens.includes(key) && key!=="parametros" && key!=="auditoria");
 
   useEffect(() => {
     let active = true;
@@ -138,7 +139,7 @@ function Dashboard() {
   }, [router, screen, publicHref]);
 
   const navigateToScreen = useCallback((target: ScreenKey) => {
-    if (accessRole !== "administrador" && (accessRole !== "convidado" || !allowedScreens.includes(target) || target === "parametros")) return;
+    if (accessRole !== "administrador" && (accessRole !== "convidado" || !allowedScreens.includes(target) || (target === "parametros" || target === "auditoria"))) return;
     const url = new URL(window.location.href);
     url.pathname = "/";
     url.searchParams.set("tela", target);
@@ -157,6 +158,10 @@ function Dashboard() {
     return () => window.removeEventListener("dp-success:navigate", onNavigate);
   }, [navigateToScreen]);
 
+  useEffect(() => {
+    if(accessRole !== "convidado" || allowedScreens.includes(screen)) return;
+    void (supabase as any).rpc("log_system_activity", {_action:"ACCESS_DENIED",_entity:screen});
+  }, [screen, accessRole, allowedScreens.join(",")]);
   const Screen = screen === "dashboard" ? null : screenComponents[screen];
 
   return (
@@ -199,6 +204,7 @@ function AppShell({
   const [companyMenuOpen, setCompanyMenuOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [collapsedFlyout, setCollapsedFlyout] = useState<{ group: string; top: number } | null>(null);
 
@@ -288,6 +294,7 @@ function AppShell({
       ["Férias", "ferias"], ["Diário de Ocorrências", "diario-ocorrencias"], ["Passivos", "passivos"],
     ] },
   ];
+  if (!isConsulta) sidebarGroups.push({id:"admin",label:"Administração",Icon:Settings,open:adminOpen,setOpen:setAdminOpen,items:[["Auditoria do Sistema","auditoria"],["Usuários e permissões / convites","parametros"]]});
   const groups = sidebarGroups.map(group => ({
     ...group,
     items: group.items.filter(([,key])=>canView(key)).map(([label, key]) => [label, key, getScreenIcon(label)] as const),
