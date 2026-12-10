@@ -29,7 +29,6 @@ export function Payments() {
   const [periods, setPeriods] = useState<Period[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [periodId, setPeriodId] = useState("");
-  const [divisorOverride, setDivisorOverride] = useState("");
   const [employeeId, setEmployeeId] = useState("");
   const [companyFilter, setCompanyFilter] = useState("");
   const [employeeStatusFilter, setEmployeeStatusFilter] = useState("ativos");
@@ -59,10 +58,8 @@ export function Payments() {
     .filter(balance => balance.monthBalance !== 0 || Object.values(balance.composition).some(Boolean))
     .map(balance => overtimeDivisorForPeriod(balance.period, employeeWeeklyMinutes))) : new Set<number>();
   const mixedDivisors = applicableDivisors.size > 1;
-  const automaticDivisor = applicableDivisors.values().next().value ?? overtimeDivisorForPeriod(period, employeeWeeklyMinutes);
-  const divisor = !allCompetencies && divisorOverride ? Number(divisorOverride) : automaticDivisor;
+  const divisor = applicableDivisors.values().next().value ?? overtimeDivisorForPeriod(period, employeeWeeklyMinutes);
   const hourlyRate = Number(employee?.salary || 0) / divisor;
-  useEffect(() => { setDivisorOverride(""); setConfirmPayment(false); }, [periodId, employeeId]);
   const detailKey = `${periodId}:${employeeId}`;
   const detailsReady = loadedDetailsKey === detailKey && !loadingDetails;
   const latestDetailKey = useRef(detailKey);
@@ -302,7 +299,7 @@ export function Payments() {
           </div>
           {employee && <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 p-4">
             <div><p className="text-xs text-muted-foreground">Salário base cadastrado</p><p className="mt-1 text-lg font-semibold tabular-nums">{money(Number(employee.salary || 0))}</p></div>
-            <div className="text-right"><p className="text-xs text-muted-foreground">Divisor da jornada</p><p className="mt-1 text-lg font-semibold tabular-nums">{mixedDivisors ? "Varia por competência" : `${divisor}h`}</p>{!allCompetencies && <select aria-label="Divisor do pagamento" className="dp-filter-control dp-filter-select mt-2" value={divisorOverride} onChange={e => { setDivisorOverride(e.target.value); setConfirmPayment(false); }}><option value="">Automático ({automaticDivisor}h)</option><option value="220">220h — 44h semanais</option><option value="210">210h — 42h semanais</option></select>}{!allCompetencies && divisorOverride && Number(divisorOverride) !== automaticDivisor && <p className="mt-1 text-xs text-amber-700">Divisor manual somente para este pagamento.</p>}</div>
+            <div className="text-right"><p className="text-xs text-muted-foreground">Divisor da jornada</p><p className="mt-1 text-lg font-semibold tabular-nums">{mixedDivisors ? "Varia por competência" : `${divisor}h`}</p></div>
           </div>}
           <div className="mt-6 flex items-center justify-between gap-3">
             <h3 className="text-sm font-semibold">Composição das horas e valores</h3>
