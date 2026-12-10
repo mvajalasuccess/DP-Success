@@ -7,6 +7,9 @@ import { useEffect, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { DocumentAuditImport } from "@/components/document-audit-import";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/api/paginated-rows";
+import { useAccountIdentity } from "@/hooks/use-account-identity";
+import { fetchCertificateCid } from "@/lib/api/atestados";
 import { CompanyFilter } from "@/components/company-filter";
 import { todayInSaoPaulo } from "@/lib/period-schedule";
 
@@ -69,6 +72,7 @@ type HistoricalAnnotationForm = { details:AttendanceDetail[]; row: HistoricalBas
 const declarationReasons = ["Acompanhante", "Consulta", "Exame", "Outros"];
 
 export function Atestados() {
+  const {role}=useAccountIdentity();
   const [rows, setRows] = useState<Certificate[]>([]);
   const [declarations, setDeclarations] = useState<Declaration[]>([]);
   const [historicalBaseRows, setHistoricalBaseRows] = useState<HistoricalBaseRow[]>([]);
@@ -109,14 +113,23 @@ export function Atestados() {
 
   async function load() {
     setError("");
-    const { data, error } = await supabase
+    const { data, error } = await fetchAllRows((from,to)=>supabase
       .from("medical_certificates")
-      .select("id,employee_id,start_date,end_date,days,certificate_type,cid,notes,employees(full_name)")
-      .order("start_date", { ascending: false });
-    if (error) setError(error.message);
-    else setRows((data ?? []) as Certificate[]);
+      .select("id,employee_id,start_date,end_date,days,certificate_type,notes,employees(full_name)")
+      .order("start_date", { ascending: false }).order("id").range(from,to));
+    if (error) { setRows([]); setError("Não foi possível carregar os atestados: "+error.message); }
+    else {
+      const safeRows=(data??[]).map(row=>({...row,cid:null}));
+      if(role==="administrador"){
+        for(let i=0;i<safeRows.length;i+=20){
+          await Promise.all(safeRows.slice(i,i+20).map(async row=>{try{row.cid=await fetchCertificateCid(row.id);}catch{ /* Keep listing available; CID remains restricted. */ }}));
+        }
+      }
+      setRows(safeRows as Certificate[]);
+    }
     const decl = await supabase.from("occurrences").select("id,employee_id,occurrence_date,quantity,notes,employees(full_name),occurrence_types!inner(code)").eq("occurrence_types.code", "declaracao_horas").order("occurrence_date", { ascending: false });
     if (!decl.error) setDeclarations((decl.data ?? []) as unknown as Declaration[]);
+    else {setDeclarations([]);setError(previous=>previous||"Não foi possível carregar as declarações: "+decl.error.message); }
     const { data: periodData } = await supabase.from("time_periods").select("id,start_date,end_date,status").order("start_date", { ascending: false });
     const loadedPeriods = (periodData ?? []) as Period[];
     setPeriods(loadedPeriods);
@@ -192,7 +205,7 @@ export function Atestados() {
     setEmployees((data ?? []) as Employee[]);
   }
 
-  useEffect(() => { void load(); void loadEmployees(); void loadClosingAttendance(); }, []);
+  useEffect(() => { if(!role)return; void load(); void loadEmployees(); void loadClosingAttendance(); }, [role]);
 
   const selectedPeriod = periods.find(p => p.id === filterPeriod);
   const employeesById = new Map(employees.map(employee => [employee.id, employee]));
