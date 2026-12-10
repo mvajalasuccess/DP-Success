@@ -9,6 +9,8 @@ import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { supabase } from "@/integrations/supabase/client";
 
 import { ScreenBrand } from "@/components/screen-brand";
+import { Modal, inputCls, btnOutline, btnDanger } from "@/components/screen-shell";
+import { todayInSaoPaulo } from "@/lib/period-schedule";
 type PjForm = {
   full_name: string;
   company_id: string;
@@ -235,6 +237,10 @@ export function Employees() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [terminationEmployee, setTerminationEmployee] = useState<{ id: string; full_name: string; hire_date?: string | null } | null>(null);
+  const [terminationDate, setTerminationDate] = useState("");
+  const [terminationError, setTerminationError] = useState("");
+  const pendingTermination = useRef(false);
   const formatSalary = (value: string | number) => {
     const parsed = typeof value === "number" ? value : parseSalary(value);
     if (!Number.isFinite(parsed)) return "";
@@ -387,15 +393,47 @@ export function Employees() {
     await loadEmployees();
   }
 
-  async function deactivateEmployee(employee: any) {
-    const date = window.prompt("Data de desligamento:", employee.termination_date ?? new Date().toISOString().slice(0, 10));
-    if (!date) return;
+  function openTermination(employee: any) {
+    if (role !== "administrador" || actionLoading) return;
+    setTerminationEmployee(employee);
+    setTerminationDate(employee.termination_date ?? todayInSaoPaulo());
+    setTerminationError("");
     setError("");
-    setActionLoading(employee.id);
-    const result = await (supabase as any).from("employees").update({ status: "inativo", termination_date: date }).eq("id", employee.id);
-    setActionLoading(null);
-    if (result.error) setError(result.error.message);
-    else await loadEmployees();
+  }
+
+  function closeTermination() {
+    if (pendingTermination.current) return;
+    setTerminationEmployee(null);
+    setTerminationError("");
+  }
+
+  async function deactivateEmployee() {
+    if (role !== "administrador" || !terminationEmployee || pendingTermination.current || actionLoading) return;
+    if (!terminationDate) {
+      setTerminationError("Informe a data de desligamento.");
+      return;
+    }
+    if (terminationEmployee.hire_date && terminationDate < terminationEmployee.hire_date) {
+      setTerminationError("A data de desligamento não pode ser anterior à admissão.");
+      return;
+    }
+    pendingTermination.current = true;
+    setTerminationError("");
+    setActionLoading(terminationEmployee.id);
+    try {
+      const result = await supabase.from("employees")
+        .update({ status: "inativo", termination_date: terminationDate })
+        .eq("id", terminationEmployee.id).eq("status", "ativo").select("id").single();
+      if (result.error || !result.data) throw new Error(result.error?.message ?? "Não foi possível confirmar o desligamento.");
+      setTerminationEmployee(null);
+      toast.success("Desligamento registrado com sucesso.");
+      await loadEmployees();
+    } catch (e) {
+      setTerminationError(e instanceof Error ? e.message : String(e));
+    } finally {
+      pendingTermination.current = false;
+      setActionLoading(null);
+    }
   }
 
   async function deleteEmployee(employee: any) {
@@ -535,7 +573,7 @@ export function Employees() {
                   <td className="px-5 py-4"><div className="flex justify-end gap-2">
                     <button type="button" onClick={()=>{sessionStorage.setItem("dp-career-employee",e.id);window.dispatchEvent(new CustomEvent("dp-success:navigate",{detail:"diario-ocorrencias"}));}} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted">Histórico</button>
                     <button data-role-sensitive type="button" disabled={actionLoading===e.id} onClick={()=>openEdit(e)} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50"><Pencil className="h-3.5 w-3.5"/>Editar</button>
-                    {e.status==="ativo" && <button data-role-sensitive type="button" disabled={actionLoading===e.id} onClick={()=>void deactivateEmployee(e)} className="rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50">Desligar</button>}
+                    {e.status==="ativo" && <button data-role-sensitive type="button" disabled={actionLoading===e.id} onClick={()=>openTermination(e)} className="rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50">Desligar</button>}
                     <button data-role-sensitive type="button" disabled={actionLoading===e.id} onClick={()=>void deleteEmployee(e)} className="inline-flex items-center gap-1 rounded-md border border-destructive/30 px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/5 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5"/>Excluir</button>
                   </div></td>
                 </tr>)}
@@ -545,6 +583,15 @@ export function Employees() {
         </Card>
         </>}
       </main>
+
+      {terminationEmployee && role === "administrador" && <Modal title="Confirmar desligamento" onClose={closeTermination} footer={<><button type="button" disabled={Boolean(actionLoading)} className={btnOutline} onClick={closeTermination}>Cancelar</button><button data-role-sensitive type="submit" form="employee-termination-form" disabled={Boolean(actionLoading) || !terminationDate} className={btnDanger}>{actionLoading ? "Confirmando..." : "Confirmar desligamento"}</button></>}>
+        <form id="employee-termination-form" onSubmit={event => { event.preventDefault(); void deactivateEmployee(); }} className="space-y-5">
+          <p className="text-sm text-muted-foreground">Informe a data para registrar o desligamento. O cadastro ficará inativo e seu histórico será preservado.</p>
+          <div className="flex items-center gap-3 rounded-xl border bg-muted/30 p-4"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><UserRound className="h-5 w-5" /></div><div><p className="text-xs text-muted-foreground">Funcionário</p><p className="font-semibold">{terminationEmployee.full_name}</p></div></div>
+          <label className="grid gap-2 text-sm font-medium">Data de desligamento *<input type="date" autoFocus required min={terminationEmployee.hire_date ?? undefined} value={terminationDate} disabled={Boolean(actionLoading)} onChange={event => { setTerminationDate(event.target.value); setTerminationError(""); }} className={inputCls} /></label>
+          {terminationError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{terminationError}</p>}
+        </form>
+      </Modal>}
 
       {pjOpen && role === "administrador" && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><Card className="max-h-[90vh] w-full max-w-4xl overflow-y-auto p-5 sm:p-8">
         <h2 className="text-xl font-bold">{pjId?"Editar prestador PJ":"Novo prestador PJ"}</h2>
