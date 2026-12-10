@@ -9,36 +9,21 @@ function pdfGroup(row: Credit) {
   return key ? [row.employee_id, row.period_id, row.reference_date, key].join(":") : "";
 }
 
-function isGrossPdfCredit(row: Credit) {
+function isPdfBaseCredit(row: Credit) {
   return row.launch_type === "HE_60" &&
     row.notes?.toLowerCase().includes("crédito total do período");
 }
 
-/** Desconta a parcela noturna que o cartão já incluiu no crédito bruto. */
+/** O parser já separa o crédito-base da parcela noturna antes da gravação.
+ * Não subtrair o noturno novamente; apenas classificar registros legados.
+ */
 export function reconcilePdfCredits<T extends Credit>(credits: T[]): T[] {
-  const grossGroups = new Set(credits.filter(isGrossPdfCredit).map(pdfGroup).filter(Boolean));
-  if (!grossGroups.size) return credits;
-
-  const remainingNightByGroup = new Map<string, number>();
-  for (const row of credits) {
-    const group = pdfGroup(row);
-    if (grossGroups.has(group) && (row.launch_type === "HE_60_NOTURNO" || row.launch_type === "ADICIONAL_NOTURNO")) {
-      remainingNightByGroup.set(group, (remainingNightByGroup.get(group) ?? 0) + Math.abs(row.minutes || 0));
-    }
-  }
-  return credits.map(row => {
-    const group = pdfGroup(row);
-    if (!grossGroups.has(group)) return row;
-    if (isGrossPdfCredit(row)) {
-      const minutes = Math.abs(row.minutes || 0);
-      const deductedNight = Math.min(minutes, remainingNightByGroup.get(group) ?? 0);
-      remainingNightByGroup.set(group, (remainingNightByGroup.get(group) ?? 0) - deductedNight);
-      return { ...row, minutes: minutes - deductedNight };
-    }
-    return row.launch_type === "ADICIONAL_NOTURNO"
+  const pdfGroups = new Set(credits.filter(isPdfBaseCredit).map(pdfGroup).filter(Boolean));
+  return credits.map(row =>
+    row.launch_type === "ADICIONAL_NOTURNO" && pdfGroups.has(pdfGroup(row))
       ? { ...row, launch_type: "HE_60_NOTURNO" as CreditType }
-      : row;
-  });
+      : row
+  );
 }
 
 export function overtimeMinutes(composition: Composition) {
