@@ -120,7 +120,7 @@ export function Atestados() {
     if (error) { setRows([]); setError("Não foi possível carregar os atestados: "+error.message); }
     else {
       const safeRows=(data??[]).map(row=>({...row,cid:null}));
-      if(role==="administrador"){
+      if(role==="administrador" || role==="convidado_master" || role==="convidado_junior"){
         for(let i=0;i<safeRows.length;i+=20){
           await Promise.all(safeRows.slice(i,i+20).map(async row=>{try{row.cid=await fetchCertificateCid(row.id);}catch{ /* Keep listing available; CID remains restricted. */ }}));
         }
