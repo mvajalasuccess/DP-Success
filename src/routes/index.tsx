@@ -423,7 +423,7 @@ function AppShell({
 
 function SidebarProfile({ collapsed, onNavigate, canOpenSettings }: { collapsed: boolean; canOpenSettings: boolean; onNavigate: (screen: ScreenKey) => void }) {
   const { name, role: profileRole } = useAccountIdentity();
-  const role = profileRole === "administrador" ? "Administrador" : profileRole ? "Convidado" : "Usuário";
+  const role = profileRole === "administrador" ? "Administrador" : profileRole === "convidado_master" ? "Convidado Master" : profileRole ? "Convidado Junior" : "Usuário";
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
