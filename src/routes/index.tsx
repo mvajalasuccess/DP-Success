@@ -79,7 +79,9 @@ function Dashboard() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   // undefined = carregando; o perfil vem do banco (user_roles), nunca do navegador.
   const [accessRole, setAccessRole] = useState<string | null | undefined>(undefined);
+  const [allowedScreens,setAllowedScreens]=useState<string[]>([]);
   const isConsulta = accessRole !== "administrador";
+  const canView=(key:ScreenKey)=>accessRole==="administrador" || (accessRole==="convidado" && allowedScreens.includes(key) && key!=="parametros");
 
   useEffect(() => {
     let active = true;
@@ -89,18 +91,21 @@ function Dashboard() {
       const userId = sessionData.session.user.id;
       const [{ data, error }, profile] = await Promise.all([
         supabase.from("user_roles").select("role").eq("user_id", userId),
-        supabase.from("profiles").select("active").eq("id", userId).maybeSingle(),
+        (supabase as any).from("profiles").select("active,allowed_screens").eq("id", userId).maybeSingle(),
       ]);
       if (error || profile.error || !profile.data?.active) {
         if (active) setAccessRole(null);
         return;
       }
       const roles = (data ?? []).map((item) => item.role);
-      if (active) setAccessRole(roles.includes("administrador") ? "administrador" : "convidado");
+      if (active) { setAllowedScreens(Array.isArray(profile.data.allowed_screens)?profile.data.allowed_screens:[]); setAccessRole(roles.includes("administrador") ? "administrador" : roles.includes("convidado") ? "convidado" : null); }
     };
     void loadRole();
     const { data: { subscription } } = supabase.auth.onAuthStateChange(() => { queueMicrotask(() => { void loadRole(); }); });
-    return () => { active = false; subscription.unsubscribe(); };
+    const refresh=()=>{void loadRole();};
+    window.addEventListener("focus",refresh);
+    const timer=window.setInterval(refresh,10000);
+    return () => { active = false; subscription.unsubscribe(); window.removeEventListener("focus",refresh); window.clearInterval(timer); };
   }, []);
 
   useEffect(() => {
@@ -152,14 +157,15 @@ function Dashboard() {
     <AppShell
       screen={screen}
       isConsulta={isConsulta}
-      canOpenSettings={Boolean(accessRole)}
+      canOpenSettings={accessRole==="administrador"}
+      canView={canView}
       collapsed={sidebarCollapsed}
       onNavigate={navigateToScreen}
       onToggleCollapsed={() => setSidebarCollapsed(value => !value)}
     >
-      {screen === "parametros" && !accessRole ? (
+      {!canView(screen) ? (
         <div className="flex min-h-[60vh] items-center justify-center p-6 text-center text-sm text-muted-foreground">
-          {accessRole === undefined ? "Verificando acesso..." : "Entre com uma conta ativa para consultar as Configurações."}
+          {accessRole === undefined ? "Verificando acesso..." : "Esta tela não está autorizada para seu perfil. Selecione uma opção disponível no menu."}
         </div>
       ) : Screen ? (
           <Suspense fallback={<div className="flex min-h-[60vh] items-center justify-center text-sm text-muted-foreground">Carregando tela...</div>}>
@@ -171,11 +177,12 @@ function Dashboard() {
 }
 
 function AppShell({
-  screen, isConsulta, canOpenSettings, collapsed, onNavigate, onToggleCollapsed, children,
+  screen, isConsulta, canOpenSettings, canView, collapsed, onNavigate, onToggleCollapsed, children,
 }: {
   screen: ScreenKey;
   isConsulta: boolean;
   canOpenSettings: boolean;
+  canView: (key:ScreenKey)=>boolean;
   collapsed: boolean;
   onNavigate: (screen: ScreenKey) => void;
   onToggleCollapsed: () => void;
@@ -190,6 +197,7 @@ function AppShell({
   const [collapsedFlyout, setCollapsedFlyout] = useState<{ group: string; top: number } | null>(null);
 
   const go = (key: ScreenKey) => {
+    if(!canView(key))return;
     onNavigate(key);
     setMobileMenuOpen(false);
     setCollapsedFlyout(null);
@@ -276,8 +284,8 @@ function AppShell({
   ];
   const groups = sidebarGroups.map(group => ({
     ...group,
-    items: group.items.map(([label, key]) => [label, key, getScreenIcon(label)] as const),
-  }));
+    items: group.items.filter(([,key])=>canView(key)).map(([label, key]) => [label, key, getScreenIcon(label)] as const),
+  })).filter(group=>group.items.length>0);
 
   const ManualTimeIcon = getScreenIcon("Ponto Avulso");
   const activeGroup = groups.find(group => group.items.some(([, key]) => key === screen))?.id;
@@ -324,7 +332,7 @@ function AppShell({
                   </div>}
                 </section>
               ))}
-              <button type="button" onClick={() => go("ponto-avulso")} aria-current={screen === "ponto-avulso" ? "page" : undefined} className={`dp-sidebar-item relative flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium transition-colors duration-150 ${screen === "ponto-avulso" ? "dp-sidebar-item-active font-semibold" : ""}`}>
+              <button hidden={!canView("ponto-avulso")} type="button" onClick={() => go("ponto-avulso")} aria-current={screen === "ponto-avulso" ? "page" : undefined} className={`dp-sidebar-item relative flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium transition-colors duration-150 ${screen === "ponto-avulso" ? "dp-sidebar-item-active font-semibold" : ""}`}>
                 <ManualTimeIcon aria-hidden="true" className="h-[18px] w-[18px] shrink-0" strokeWidth={1.8} /><span>Ponto Avulso</span>
               </button>
             </nav>
@@ -398,7 +406,7 @@ function AppShell({
               )}
             </section>
           ))}
-          <button type="button" onClick={() => go("ponto-avulso")} aria-current={screen === "ponto-avulso" ? "page" : undefined} title={collapsed ? "Ponto Avulso" : undefined} className={buttonClass("ponto-avulso")}>
+          <button hidden={!canView("ponto-avulso")} type="button" onClick={() => go("ponto-avulso")} aria-current={screen === "ponto-avulso" ? "page" : undefined} title={collapsed ? "Ponto Avulso" : undefined} className={buttonClass("ponto-avulso")}>
             <ManualTimeIcon aria-hidden="true" className="h-[18px] w-[18px] shrink-0" strokeWidth={1.8} />
             <span className={collapsed ? "sr-only" : "truncate"}>Ponto Avulso</span>
           </button>
