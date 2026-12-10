@@ -10,27 +10,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { ScreenBrand } from "@/components/screen-brand";
 type Setting = { id:string; setting_group:string; setting_key:string; setting_value:string; label:string; description:string|null };
 type Holiday = { id:string; holiday_date:string; name:string; scope:string; is_demo:boolean };
-const ACCESS_OPTIONS = [
-  ["dashboard","Dashboard"],
-  ["funcionarios","Funcionários"],
-  ["empresa","Empresa"],
-  ["fechamento","Fechamento de Ponto"],
-  ["lancamentos","Lançamentos"],
-  ["atestados","Atestados"],
-  ["ocorrencias","Faltas e Ocorrências"],
-  ["banco_horas","Banco de Horas"],
-  ["relatorios","Relatórios"],
-  ["comparativos","Comparativos"],
-  ["kpis","KPIs"],
-  ["configuracoes","Configurações"],
-  ["importar","Importar histórico"],
-  ["tarefas","Tarefas & Agenda"],
-] as const;
-type AccessKey = typeof ACCESS_OPTIONS[number][0];
-const DEFAULT_PERMISSIONS: Record<AccessKey, {view:boolean; edit:boolean}> = Object.fromEntries(
-  ACCESS_OPTIONS.map(([key]) => [key, { view: true, edit: true }]),
-) as Record<AccessKey, {view:boolean; edit:boolean}>;
-
+const ACCESS_OPTIONS = [["dashboard","Dashboard"],["kpis","KPIs"],["comparativos","Comparativos"],["relatorios","Relatórios"],["fechamento-ponto","Fechamento de Ponto"],["lancamentos","Lançamentos"],["banco-horas","Banco de Horas"],["importar-cartao-ponto","Importar cartão"],["ocorrencias","Faltas e Folgas"],["atestados","Declarações e Atestados"],["ponto-avulso","Ponto Avulso"],["pagamentos","Pagamentos"],["funcionarios","Funcionários CLT e PJ"],["ferias","Férias"],["diario-ocorrencias","Diário de Ocorrências"],["passivos","Passivos"],["empresas","Empresas"],["cargos","Cargos"],["departamentos","Departamentos"],["jornadas-escalas","Jornadas"],["planejamento-mensal","Planejamento Mensal"],["tarefas","Tarefas"]] as const;
+const ALL_SCREENS = ACCESS_OPTIONS.map(([key])=>key);
+function ScreenChoices({value,onChange}:{value:string[];onChange:(value:string[])=>void}){
+ return <div className="w-full space-y-3 rounded-lg border p-4"><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={ALL_SCREENS.every(k=>value.includes(k))} onChange={e=>onChange(e.target.checked?[...ALL_SCREENS]:[])}/>Selecionar todas</label><div className="grid gap-3 sm:grid-cols-2">{ACCESS_OPTIONS.map(([key,label])=><label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value.includes(key)} onChange={e=>onChange(e.target.checked?[...value,key]:value.filter(k=>k!==key))}/>{label}</label>)}</div></div>
+}
 type AccountProfile = {
   id: string;
   email: string | null;
@@ -38,6 +22,8 @@ type AccountProfile = {
   role: string;
   active: boolean;
   is_protected_account?: boolean;
+  guest_tier?: "master"|"junior";
+  allowed_screens?: string[];
 };
 type AccountRole = "administrador" | "convidado";
 type AccountAction = { id: string } & (
@@ -49,12 +35,12 @@ type AccountAction = { id: string } & (
 async function fetchAccountProfiles() {
   const fromProfiles = () => (supabase as any).from("profiles");
   const result = await fromProfiles()
-    .select("id,email,full_name,role,active,is_protected_account").order("full_name");
+    .select("id,email,full_name,role,active,is_protected_account,guest_tier,allowed_screens").order("full_name");
   if (result.error?.code !== "42703" && result.error?.code !== "PGRST204") return result;
   return fromProfiles().select("id,email,full_name,role,active").order("full_name");
 }
 
-type Invite = { id:string; token:string; role:string; created_at:string; expires_at:string; used_at:string|null; used_email:string|null; canceled_at:string|null };
+type Invite = { guest_tier?: string; id:string; token:string; role:string; created_at:string; expires_at:string; used_at:string|null; used_email:string|null; canceled_at:string|null };
 export function inviteStatus(i: Pick<Invite,"used_at"|"canceled_at"|"expires_at">, now = Date.now()): "Pendente"|"Utilizado"|"Expirado"|"Cancelado" {
   if (i.canceled_at) return "Cancelado";
   if (i.used_at) return "Utilizado";
@@ -116,10 +102,18 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
       ? `Confirma a alteração do perfil de ${actionTargetLabel} para ${accountAction.role === "administrador" ? "Administrador" : "Convidado"}?`
       : `Confirma que deseja ${accountAction?.active ? "ativar" : "desativar"} o acesso de ${actionTargetLabel}?`;
   const [editing,setEditing]=useState<{id:string;name:string}|null>(null);
-  const [invites,setInvites]=useState<Invite[]>([]),[inviteRole,setInviteRole]=useState<"convidado"|"administrador">("convidado"),[inviteOpen,setInviteOpen]=useState(false);
+  const [invites,setInvites]=useState<Invite[]>([]),[inviteRole,setInviteRole]=useState<"master"|"junior"|"administrador">("junior"),[inviteOpen,setInviteOpen]=useState(false);
+  const [inviteScreens,setInviteScreens]=useState<string[]>([]);
+  const [scope,setScope]=useState<{id:string;tier:"master"|"junior";screens:string[]}|null>(null);
+  async function saveScope(){
+    if(!scope||!isAdmin)return;
+    const {error}=await (supabase as any).rpc("save_guest_access",{_id:scope.id,_tier:scope.tier,_screens:scope.screens});
+    if(error){setError(error.message);return;}
+    setScope(null);setSaved("Permissões atualizadas.");void load();
+  }
   const [deletingInviteId, setDeletingInviteId] = useState<string | null>(null);
   async function loadInvites(){
-    const { data, error } = await (supabase as any).from("user_invites").select("id,token,role,created_at,expires_at,used_at,used_email,canceled_at").order("created_at",{ascending:false});
+    const { data, error } = await (supabase as any).from("user_invites").select("id,token,role,guest_tier,created_at,expires_at,used_at,used_email,canceled_at").order("created_at",{ascending:false});
     if (error) { setError(error.message); return; }
     setInvites(data ?? []);
   }
@@ -127,7 +121,7 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
   const inviteLink=(token:string)=>`${window.location.origin}/login?convite=${token}`;
   async function generateInvite(){
     setError(""); setSaved("");
-    const { data, error } = await (supabase as any).rpc("create_invite",{ _role: inviteRole, _valid_days: 7 });
+    const { data, error } = await (supabase as any).rpc("create_scoped_invite",{ _tier: inviteRole, _screens: inviteScreens });
     if (error) { setError(error.message); return; }
     setInviteOpen(false);
     try { await navigator.clipboard.writeText(inviteLink(data.token)); setSaved("Convite gerado e link copiado."); } catch { setSaved("Convite gerado. Copie o link na lista abaixo."); }
@@ -249,7 +243,7 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
         <div data-role-sensitive className="grid gap-x-6 gap-y-4 p-5 sm:grid-cols-2 xl:grid-cols-[minmax(0,180px)_minmax(0,1fr)_minmax(0,180px)_auto]"><input type="date" value={holidayForm.date} onChange={e=>setHolidayForm({...holidayForm,date:e.target.value})} className="rounded-lg border px-3 py-2 text-sm"/><input placeholder="Nome do feriado" value={holidayForm.name} onChange={e=>setHolidayForm({...holidayForm,name:e.target.value})} className="rounded-lg border px-3 py-2 text-sm"/><select value={holidayForm.scope} onChange={e=>setHolidayForm({...holidayForm,scope:e.target.value})} className="rounded-lg border px-3 py-2 text-sm"><option value="nacional">Nacional</option><option value="estadual">Estadual</option><option value="municipal">Municipal</option></select><button data-role-sensitive onClick={()=>void addHoliday()} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Adicionar</button></div>
         <div className="divide-y">{visibleHolidays.length===0?<p className="p-6 text-center text-sm text-muted-foreground">Nenhum feriado cadastrado para {holidayYear}.</p>:visibleHolidays.map(h=><div key={h.id} className="flex items-center justify-between p-4"><div><b className="text-sm">{h.name}</b><p className="text-xs text-muted-foreground">{brDate(h.holiday_date)} · {h.scope}</p></div><button data-role-sensitive onClick={()=>void deleteHoliday(h.id)} className="rounded-lg p-2 text-destructive hover:bg-destructive/10" title="Excluir"><Trash2 className="h-4 w-4"/></button></div>)}</div>
       </Card>
-      {!readOnly && <Card className="overflow-hidden"><div className="border-b p-5 flex items-center gap-3"><Shield className="h-5 w-5 text-primary"/><div><h2 className="font-bold">Usuários e permissões</h2><p className="text-xs text-muted-foreground">Administradores têm acesso total. Convidados podem consultar o sistema e criar ocorrências no Diário de Ocorrências.</p></div></div>
+      {!readOnly && <Card className="overflow-hidden"><div className="border-b p-5 flex items-center gap-3"><Shield className="h-5 w-5 text-primary"/><div><h2 className="font-bold">Usuários e permissões</h2><p className="text-xs text-muted-foreground">Administrador tem acesso total. Personalize as telas de Convidado Master e Junior.</p></div></div>
         {!isAdmin && <div className="m-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">Seu perfil é Convidado. Convidados podem consultar o sistema e criar ocorrências no Diário de Ocorrências.</div>}
         {isAdmin && profiles.some(profile => profile.is_protected_account === undefined) && (
           <p role="status" className="border-b px-5 py-3 text-sm text-muted-foreground">
@@ -266,7 +260,7 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
             {canRename && editing && editing.id===p.id ? <div className="flex flex-wrap items-center gap-2"><input aria-label="Nome completo" autoFocus value={editing.name} onChange={e=>setEditing({id:p.id,name:e.target.value})} onKeyDown={e=>{if(e.key==="Enter")void saveName();}} className="rounded-lg border px-3 py-2 text-sm"/><button data-role-sensitive onClick={()=>void saveName()} className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground"><Save className="mr-1 inline h-4 w-4"/>Salvar</button><button onClick={()=>setEditing(null)} className="rounded-lg border px-3 py-2 text-sm">Cancelar</button><p className="w-full text-xs text-muted-foreground">{p.email}</p></div>
             : <div className="flex items-start gap-2"><div><p className="text-sm font-medium">{p.full_name||"Usuário"}</p><p className="text-xs text-muted-foreground">{p.email}</p>{p.is_protected_account && <span className="mt-1 inline-block rounded-full bg-muted px-2 py-0.5 text-xs font-medium">Conta principal protegida</span>}</div>{canRename && <button data-role-sensitive onClick={()=>setEditing({id:p.id,name:p.full_name??""})} className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted" title="Editar nome" aria-label={`Editar nome de ${p.email}`}><Pencil className="h-4 w-4"/></button>}</div>}
             <div className="flex items-center gap-2">
-              <select data-role-sensitive aria-label="Tipo de acesso" disabled={!canChangeAccess} value={viewOnly ? "convidado" : "administrador"} onChange={e=>setAccountAction({id:p.id,kind:"role",role:e.target.value as AccountRole})} className="rounded-lg border px-3 py-2 text-sm"><option value="administrador">Administrador</option><option value="convidado">Convidado</option></select>
+              <select data-role-sensitive aria-label="Tipo de acesso" disabled={!canChangeAccess} value={viewOnly ? "convidado" : "administrador"} onChange={e=>setAccountAction({id:p.id,kind:"role",role:e.target.value as AccountRole})} className="rounded-lg border px-3 py-2 text-sm"><option value="administrador">Administrador</option><option value="convidado">Convidado {p.guest_tier==="master"?"Master":"Junior"}</option></select>{canChangeAccess && viewOnly && <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={()=>setScope({id:p.id,tier:p.guest_tier??"junior",screens:p.allowed_screens??[]})}>Personalizar acessos</button>}
               <label className="flex items-center gap-2 text-sm"><input data-role-sensitive disabled={!canChangeAccess} type="checkbox" checked={p.active!==false} onChange={e=>setAccountAction({id:p.id,kind:"active",active:e.target.checked})}/>Ativo</label>
               {canChangeAccess && <button type="button" data-role-sensitive onClick={()=>setAccountAction({id:p.id,kind:"delete"})} className="rounded-lg p-2 text-destructive hover:bg-destructive/10" title="Excluir usuário"><Trash2 className="h-4 w-4"/></button>}
             </div>
@@ -280,9 +274,10 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
           </div>
         </div>; })}</div>
       </Card>}
+      {scope&&isAdmin&&<Card className="space-y-4 p-5"><h2 className="font-bold">Personalizar acessos — {profiles.find(p=>p.id===scope.id)?.full_name}</h2><select className="rounded-lg border p-2" value={scope.tier} onChange={e=>{const tier=e.target.value as "master"|"junior";setScope({...scope,tier,screens:tier==="master"?[...ALL_SCREENS]:[]})}}><option value="master">Convidado Master</option><option value="junior">Convidado Junior</option></select><ScreenChoices value={scope.screens} onChange={screens=>setScope({...scope,screens})}/><div className="flex gap-2"><button className="rounded-lg border px-4 py-2" onClick={()=>setScope(null)}>Cancelar</button><button className="rounded-lg bg-primary px-4 py-2 text-primary-foreground" onClick={()=>void saveScope()}>Salvar permissões</button></div></Card>}
       {isAdmin && <Card className="overflow-hidden"><div className="flex flex-wrap items-center justify-between gap-3 border-b p-5"><div className="flex items-center gap-3"><Link2 className="h-5 w-5 text-primary"/><div><h2 className="font-bold">Links de convite</h2><p className="text-xs text-muted-foreground">Cada link vale para um único cadastro, por 7 dias, com o tipo de acesso definido aqui.</p></div></div><button data-role-sensitive onClick={()=>setInviteOpen(true)} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Gerar link de convite</button></div>
-        {inviteOpen && <div className="flex flex-wrap items-end gap-4 border-b bg-muted/20 p-5"><label className="grid gap-1 text-sm font-medium">Tipo de acesso<select aria-label="Tipo de acesso do convite" value={inviteRole} onChange={e=>setInviteRole(e.target.value as "convidado"|"administrador")} className="rounded-lg border bg-background px-3 py-2 text-sm"><option value="convidado">Convidado</option><option value="administrador">Administrador</option></select></label><button data-role-sensitive onClick={()=>void generateInvite()} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Gerar e copiar link</button><button onClick={()=>setInviteOpen(false)} className="rounded-lg border px-4 py-2 text-sm">Cancelar</button></div>}
-        <div className="divide-y">{invites.length===0 ? <p className="p-6 text-center text-sm text-muted-foreground">Nenhum convite gerado.</p> : invites.map(i=>{ const st=inviteStatus(i); return <div key={i.id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div><p className="text-sm font-medium">{i.role==="administrador"?"Administrador":"Convidado"} <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${st==="Pendente"?"bg-primary/10 text-primary":"bg-muted text-muted-foreground"}`}>{st}</span></p><p className="text-xs text-muted-foreground">Gerado em {brDateTime(i.created_at)} · {st==="Utilizado"?`usado por ${i.used_email??"—"} em ${brDateTime(i.used_at!)}`:`válido até ${brDateTime(i.expires_at)}`}</p></div>{st==="Pendente" && <div className="flex gap-2"><button onClick={()=>void copyInvite(i.token)} className="rounded-lg border px-3 py-2 text-sm"><Copy className="mr-1 inline h-4 w-4"/>Copiar link</button><button data-role-sensitive onClick={()=>void cancelInvite(i.id)} className="rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10"><X className="mr-1 inline h-4 w-4"/>Cancelar</button></div>}
+        {inviteOpen && <div className="flex flex-wrap items-end gap-4 border-b bg-muted/20 p-5"><label className="grid gap-1 text-sm font-medium">Tipo de acesso<select aria-label="Tipo de acesso do convite" value={inviteRole} onChange={e=>{const tier=e.target.value as "master"|"junior"|"administrador";setInviteRole(tier);setInviteScreens(tier==="master"?[...ALL_SCREENS]:[])}} className="rounded-lg border bg-background px-3 py-2 text-sm"><option value="junior">Convidado Junior</option><option value="master">Convidado Master</option><option value="administrador">Administrador</option></select></label>{inviteRole!=="administrador"&&<ScreenChoices value={inviteScreens} onChange={setInviteScreens}/>}<button data-role-sensitive onClick={()=>void generateInvite()} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Gerar e copiar link</button><button onClick={()=>setInviteOpen(false)} className="rounded-lg border px-4 py-2 text-sm">Cancelar</button></div>}
+        <div className="divide-y">{invites.length===0 ? <p className="p-6 text-center text-sm text-muted-foreground">Nenhum convite gerado.</p> : invites.map(i=>{ const st=inviteStatus(i); return <div key={i.id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div><p className="text-sm font-medium">{i.role==="administrador"?"Administrador":i.guest_tier==="master"?"Convidado Master":"Convidado Junior"} <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${st==="Pendente"?"bg-primary/10 text-primary":"bg-muted text-muted-foreground"}`}>{st}</span></p><p className="text-xs text-muted-foreground">Gerado em {brDateTime(i.created_at)} · {st==="Utilizado"?`usado por ${i.used_email??"—"} em ${brDateTime(i.used_at!)}`:`válido até ${brDateTime(i.expires_at)}`}</p></div>{st==="Pendente" && <div className="flex gap-2"><button onClick={()=>void copyInvite(i.token)} className="rounded-lg border px-3 py-2 text-sm"><Copy className="mr-1 inline h-4 w-4"/>Copiar link</button><button data-role-sensitive onClick={()=>void cancelInvite(i.id)} className="rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10"><X className="mr-1 inline h-4 w-4"/>Cancelar</button></div>}
           {st === "Cancelado" && !i.used_at && (
             <button
               type="button"
