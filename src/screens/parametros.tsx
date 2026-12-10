@@ -25,7 +25,8 @@ type AccountProfile = {
   guest_tier?: "master"|"junior";
   allowed_screens?: string[];
 };
-type AccountRole = "administrador" | "convidado";
+type AccountRole = "administrador" | "master" | "junior";
+const accountRoleLabel = (role: AccountRole) => role === "administrador" ? "Administrador" : role === "master" ? "Convidado Master" : "Convidado Junior";
 type AccountAction = { id: string } & (
   { kind: "delete" } |
   { kind: "role"; role: AccountRole } |
@@ -99,7 +100,7 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
   const accountActionDescription = accountAction?.kind === "delete"
     ? `A conta de ${actionTargetLabel} será excluída definitivamente. Esta ação não pode ser desfeita.`
     : accountAction?.kind === "role"
-      ? `Confirma a alteração do perfil de ${actionTargetLabel} para ${accountAction.role === "administrador" ? "Administrador" : "Convidado"}?`
+      ? `Confirma a alteração do perfil de ${actionTargetLabel} para ${accountRoleLabel(accountAction.role)}?`
       : `Confirma que deseja ${accountAction?.active ? "ativar" : "desativar"} o acesso de ${actionTargetLabel}?`;
   const [editing,setEditing]=useState<{id:string;name:string}|null>(null);
   const [invites,setInvites]=useState<Invite[]>([]),[inviteRole,setInviteRole]=useState<"master"|"junior"|"administrador">("junior"),[inviteOpen,setInviteOpen]=useState(false);
@@ -220,6 +221,14 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
     setError("");
     setSaved("");
     try {
+      if (accountAction.kind === "role") {
+        const { error } = await (supabase as any).rpc("set_scoped_account_role", { _id: accountAction.id, _tier: accountAction.role });
+        if (error) { setError(error.message); return; }
+        setScope(null);
+        await load();
+        setSaved("Perfil atualizado.");
+        return;
+      }
       const { data, error } = await supabase.functions.invoke<{ success?: boolean; error?: string }>(
         deleting ? "delete-user" : "update-user-access", { body },
       );
@@ -260,7 +269,7 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
             {canRename && editing && editing.id===p.id ? <div className="flex flex-wrap items-center gap-2"><input aria-label="Nome completo" autoFocus value={editing.name} onChange={e=>setEditing({id:p.id,name:e.target.value})} onKeyDown={e=>{if(e.key==="Enter")void saveName();}} className="rounded-lg border px-3 py-2 text-sm"/><button data-role-sensitive onClick={()=>void saveName()} className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground"><Save className="mr-1 inline h-4 w-4"/>Salvar</button><button onClick={()=>setEditing(null)} className="rounded-lg border px-3 py-2 text-sm">Cancelar</button><p className="w-full text-xs text-muted-foreground">{p.email}</p></div>
             : <div className="flex items-start gap-2"><div><p className="text-sm font-medium">{p.full_name||"Usuário"}</p><p className="text-xs text-muted-foreground">{p.email}</p>{p.is_protected_account && <span className="mt-1 inline-block rounded-full bg-muted px-2 py-0.5 text-xs font-medium">Conta principal protegida</span>}</div>{canRename && <button data-role-sensitive onClick={()=>setEditing({id:p.id,name:p.full_name??""})} className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted" title="Editar nome" aria-label={`Editar nome de ${p.email}`}><Pencil className="h-4 w-4"/></button>}</div>}
             <div className="flex items-center gap-2">
-              <select data-role-sensitive aria-label="Tipo de acesso" disabled={!canChangeAccess} value={viewOnly ? "convidado" : "administrador"} onChange={e=>setAccountAction({id:p.id,kind:"role",role:e.target.value as AccountRole})} className="rounded-lg border px-3 py-2 text-sm"><option value="administrador">Administrador</option><option value="convidado">Convidado {p.guest_tier==="master"?"Master":"Junior"}</option></select>{canChangeAccess && viewOnly && <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={()=>setScope({id:p.id,tier:p.guest_tier??"junior",screens:p.allowed_screens??[]})}>Personalizar acessos</button>}
+              <select data-role-sensitive aria-label="Tipo de acesso" disabled={!canChangeAccess} value={viewOnly ? (p.guest_tier === "master" ? "master" : "junior") : "administrador"} onChange={e=>setAccountAction({id:p.id,kind:"role",role:e.target.value as AccountRole})} className="rounded-lg border px-3 py-2 text-sm"><option value="administrador">Administrador</option><option value="master">Convidado Master</option><option value="junior">Convidado Junior</option></select>{canChangeAccess && viewOnly && <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={()=>setScope({id:p.id,tier:p.guest_tier??"junior",screens:p.allowed_screens??[]})}>Personalizar acessos</button>}
               <label className="flex items-center gap-2 text-sm"><input data-role-sensitive disabled={!canChangeAccess} type="checkbox" checked={p.active!==false} onChange={e=>setAccountAction({id:p.id,kind:"active",active:e.target.checked})}/>Ativo</label>
               {canChangeAccess && <button type="button" data-role-sensitive onClick={()=>setAccountAction({id:p.id,kind:"delete"})} className="rounded-lg p-2 text-destructive hover:bg-destructive/10" title="Excluir usuário"><Trash2 className="h-4 w-4"/></button>}
             </div>
@@ -274,7 +283,7 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
           </div>
         </div>; })}</div>
       </Card>}
-      {scope&&isAdmin&&<Card className="space-y-4 p-5"><h2 className="font-bold">Personalizar acessos — {profiles.find(p=>p.id===scope.id)?.full_name}</h2><select className="rounded-lg border p-2" value={scope.tier} onChange={e=>{const tier=e.target.value as "master"|"junior";setScope({...scope,tier,screens:tier==="master"?[...ALL_SCREENS]:[]})}}><option value="master">Convidado Master</option><option value="junior">Convidado Junior</option></select><ScreenChoices value={scope.screens} onChange={screens=>setScope({...scope,screens})}/><div className="flex gap-2"><button className="rounded-lg border px-4 py-2" onClick={()=>setScope(null)}>Cancelar</button><button className="rounded-lg bg-primary px-4 py-2 text-primary-foreground" onClick={()=>void saveScope()}>Salvar permissões</button></div></Card>}
+      {scope&&isAdmin&&<Card className="space-y-4 p-5"><h2 className="font-bold">Personalizar acessos — {profiles.find(p=>p.id===scope.id)?.full_name}</h2><p className="text-sm text-muted-foreground">{accountRoleLabel(scope.tier)} · Selecione as telas autorizadas para este usuário.</p><ScreenChoices value={scope.screens} onChange={screens=>setScope({...scope,screens})}/><div className="flex gap-2"><button className="rounded-lg border px-4 py-2" onClick={()=>setScope(null)}>Cancelar</button><button className="rounded-lg bg-primary px-4 py-2 text-primary-foreground" onClick={()=>void saveScope()}>Salvar permissões</button></div></Card>}
       {isAdmin && <Card className="overflow-hidden"><div className="flex flex-wrap items-center justify-between gap-3 border-b p-5"><div className="flex items-center gap-3"><Link2 className="h-5 w-5 text-primary"/><div><h2 className="font-bold">Links de convite</h2><p className="text-xs text-muted-foreground">Cada link vale para um único cadastro, por 7 dias, com o tipo de acesso definido aqui.</p></div></div><button data-role-sensitive onClick={()=>setInviteOpen(true)} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Gerar link de convite</button></div>
         {inviteOpen && <div className="flex flex-wrap items-end gap-4 border-b bg-muted/20 p-5"><label className="grid gap-1 text-sm font-medium">Tipo de acesso<select aria-label="Tipo de acesso do convite" value={inviteRole} onChange={e=>{const tier=e.target.value as "master"|"junior"|"administrador";setInviteRole(tier);setInviteScreens(tier==="master"?[...ALL_SCREENS]:[])}} className="rounded-lg border bg-background px-3 py-2 text-sm"><option value="junior">Convidado Junior</option><option value="master">Convidado Master</option><option value="administrador">Administrador</option></select></label>{inviteRole!=="administrador"&&<ScreenChoices value={inviteScreens} onChange={setInviteScreens}/>}<button data-role-sensitive onClick={()=>void generateInvite()} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Gerar e copiar link</button><button onClick={()=>setInviteOpen(false)} className="rounded-lg border px-4 py-2 text-sm">Cancelar</button></div>}
         <div className="divide-y">{invites.length===0 ? <p className="p-6 text-center text-sm text-muted-foreground">Nenhum convite gerado.</p> : invites.map(i=>{ const st=inviteStatus(i); return <div key={i.id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div><p className="text-sm font-medium">{i.role==="administrador"?"Administrador":i.guest_tier==="master"?"Convidado Master":"Convidado Junior"} <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${st==="Pendente"?"bg-primary/10 text-primary":"bg-muted text-muted-foreground"}`}>{st}</span></p><p className="text-xs text-muted-foreground">Gerado em {brDateTime(i.created_at)} · {st==="Utilizado"?`usado por ${i.used_email??"—"} em ${brDateTime(i.used_at!)}`:`válido até ${brDateTime(i.expires_at)}`}</p></div>{st==="Pendente" && <div className="flex gap-2"><button onClick={()=>void copyInvite(i.token)} className="rounded-lg border px-3 py-2 text-sm"><Copy className="mr-1 inline h-4 w-4"/>Copiar link</button><button data-role-sensitive onClick={()=>void cancelInvite(i.id)} className="rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10"><X className="mr-1 inline h-4 w-4"/>Cancelar</button></div>}
