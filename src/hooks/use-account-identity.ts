@@ -14,10 +14,10 @@ export function useAccountIdentity() {
       const user = sessionData.session?.user;
       if (!user || user.id !== id) return null;
       await ensureAccountProfile(user);
-      const { data, error } = await supabase.from("profiles")
-        .select("id,full_name,role").eq("id", id).maybeSingle();
+      const { data, error } = await (supabase as any).from("profiles")
+        .select("id,full_name,role,guest_tier").eq("id", id).maybeSingle();
       if (error) throw new Error(error.message);
-      return data;
+      return data ? {...data, role: data.role === "convidado" ? (data.guest_tier === "master" ? "convidado_master" : "convidado_junior") : data.role} : null;
     }, setIdentity);
     // Defer database work until the auth callback has released its session lock.
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
