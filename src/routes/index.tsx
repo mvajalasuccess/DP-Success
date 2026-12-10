@@ -85,23 +85,28 @@ function Dashboard() {
 
   useEffect(() => {
     let active = true;
+    let requestVersion = 0;
     const loadRole = async () => {
+      const version = ++requestVersion;
+      const current = () => active && version === requestVersion;
+      try {
       const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData.session) { if (active) setAccessRole(null); return; }
+      if (!sessionData.session) { if (current()) { setAccessRole(null); setAllowedScreens([]); } return; }
       const userId = sessionData.session.user.id;
       const [{ data, error }, profile] = await Promise.all([
         supabase.from("user_roles").select("role").eq("user_id", userId),
         (supabase as any).from("profiles").select("active,allowed_screens").eq("id", userId).maybeSingle(),
       ]);
       if (error || profile.error || !profile.data?.active) {
-        if (active) setAccessRole(null);
+        if (current()) { setAccessRole(null); setAllowedScreens([]); }
         return;
       }
       const roles = (data ?? []).map((item) => item.role);
-      if (active) { setAllowedScreens(Array.isArray(profile.data.allowed_screens)?profile.data.allowed_screens:[]); setAccessRole(roles.includes("administrador") ? "administrador" : roles.includes("convidado") ? "convidado" : null); }
+      if (current()) { setAllowedScreens(Array.isArray(profile.data.allowed_screens)?profile.data.allowed_screens:[]); setAccessRole(roles.includes("administrador") ? "administrador" : roles.includes("convidado") ? "convidado" : null); }
+      } catch { if (current()) { setAccessRole(null); setAllowedScreens([]); } }
     };
     void loadRole();
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => { queueMicrotask(() => { void loadRole(); }); });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => { if (event === "SIGNED_OUT" || event === "SIGNED_IN" || event === "INITIAL_SESSION") { ++requestVersion; setAccessRole(undefined); setAllowedScreens([]); } queueMicrotask(() => { void loadRole(); }); });
     const refresh=()=>{void loadRole();};
     window.addEventListener("focus",refresh);
     const timer=window.setInterval(refresh,10000);
@@ -133,6 +138,7 @@ function Dashboard() {
   }, [router, screen, publicHref]);
 
   const navigateToScreen = useCallback((target: ScreenKey) => {
+    if (accessRole !== "administrador" && (accessRole !== "convidado" || !allowedScreens.includes(target) || target === "parametros")) return;
     const url = new URL(window.location.href);
     url.pathname = "/";
     url.searchParams.set("tela", target);
@@ -140,7 +146,7 @@ function Dashboard() {
     if (destination.href !== window.location.href) {
       router.history.push(destination.pathname + destination.search + destination.hash);
     }
-  }, [router]);
+  }, [router, accessRole, allowedScreens]);
 
   useEffect(() => {
     const onNavigate = (event: Event) => {
@@ -204,9 +210,9 @@ function AppShell({
   };
 
   const planningBrandLink = {
-    href: PLANNING_PATH,
-    "aria-label": "DP Success, abrir Planejamento Mensal",
-    title: "Abrir Planejamento Mensal",
+    href: canView(PLANNING_SCREEN) ? PLANNING_PATH : undefined,
+    "aria-label": canView(PLANNING_SCREEN) ? "DP Success, abrir Planejamento Mensal" : "DP Success",
+    title: canView(PLANNING_SCREEN) ? "Abrir Planejamento Mensal" : "DP Success",
     onClick: (event: MouseEvent<HTMLAnchorElement>) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
           event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -332,9 +338,9 @@ function AppShell({
                   </div>}
                 </section>
               ))}
-              <button hidden={!canView("ponto-avulso")} type="button" onClick={() => go("ponto-avulso")} aria-current={screen === "ponto-avulso" ? "page" : undefined} className={`dp-sidebar-item relative flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium transition-colors duration-150 ${screen === "ponto-avulso" ? "dp-sidebar-item-active font-semibold" : ""}`}>
+              {canView("ponto-avulso") && <button type="button" onClick={() => go("ponto-avulso")} aria-current={screen === "ponto-avulso" ? "page" : undefined} className={`dp-sidebar-item relative flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium transition-colors duration-150 ${screen === "ponto-avulso" ? "dp-sidebar-item-active font-semibold" : ""}`}>
                 <ManualTimeIcon aria-hidden="true" className="h-[18px] w-[18px] shrink-0" strokeWidth={1.8} /><span>Ponto Avulso</span>
-              </button>
+              </button>}
             </nav>
             <SidebarProfile canOpenSettings={canOpenSettings} collapsed={false} onNavigate={go} />
           </aside>
@@ -406,10 +412,10 @@ function AppShell({
               )}
             </section>
           ))}
-          <button hidden={!canView("ponto-avulso")} type="button" onClick={() => go("ponto-avulso")} aria-current={screen === "ponto-avulso" ? "page" : undefined} title={collapsed ? "Ponto Avulso" : undefined} className={buttonClass("ponto-avulso")}>
+          {canView("ponto-avulso") && <button type="button" onClick={() => go("ponto-avulso")} aria-current={screen === "ponto-avulso" ? "page" : undefined} title={collapsed ? "Ponto Avulso" : undefined} className={buttonClass("ponto-avulso")}>
             <ManualTimeIcon aria-hidden="true" className="h-[18px] w-[18px] shrink-0" strokeWidth={1.8} />
             <span className={collapsed ? "sr-only" : "truncate"}>Ponto Avulso</span>
-          </button>
+          </button>}
         </nav>
         <SidebarProfile canOpenSettings={canOpenSettings} collapsed={collapsed} onNavigate={go} />
       </aside>
