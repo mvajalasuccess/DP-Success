@@ -75,6 +75,7 @@ function Login() {
       try {
         if (!data.user) throw new Error("Não foi possível identificar sua conta.");
         await ensureAccountProfile(data.user);
+        await (supabase as any).rpc("log_system_activity", { _action: "LOGIN", _entity: "login" });
       } catch (setupError) {
         setError(setupError instanceof Error ? setupError.message : "Não foi possível carregar seu perfil.");
         setSaving(false);
