@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { DocumentAuditImport } from "@/components/document-audit-import";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/api/paginated-rows";
 import { CompanyFilter } from "@/components/company-filter";
 import { todayInSaoPaulo } from "@/lib/period-schedule";
 
@@ -110,39 +111,20 @@ export function Ocorrencias() {
 
   async function load() {
     setError("");
-    const { data, error } = await supabase
-      .from("occurrences")
-      .select("id,employee_id,occurrence_type_id,period_id,occurrence_date,end_date,quantity,unit,justification,notes,employees(full_name),occurrence_types(name,code)")
-      .order("occurrence_date", { ascending: false });
+    const [operational, historical] = await Promise.all([
+      fetchAllRows((from, to) => supabase.from("occurrences")
+        .select("id,employee_id,occurrence_type_id,period_id,occurrence_date,end_date,quantity,unit,justification,notes,employees(full_name),occurrence_types!inner(name,code)")
+        .in("occurrence_types.code", [...ALLOWED_CODES])
+        .order("occurrence_date", { ascending: false }).order("id").range(from, to)),
+      fetchAllRows((from, to) => (supabase as any).from("attendance_absence_history")
+        .select("*").order("period_start", { ascending: false }).order("id").range(from, to)),
+    ]);
+    setRows((operational.data ?? []) as Occ[]);
+    setHistoricalAbsences((historical.data ?? []) as HistoricalAbsence[]);
+    setHistoricalAnnotationsReady(!historical.error);
 
-    if (error) setError(error.message);
-    else setRows(((data ?? []) as Occ[]).filter(row => ALLOWED_CODES.has(String(row.occurrence_types?.code ?? ""))));
-
-    const db = supabase as any;
-    const { data: historicalData, error: historicalError } = await db
-      .from("historical_kpi_data")
-      .select("id,employee_id,employee_name,registration,period_id,period_start,period_end,reference_year,reference_month,absence_quantity")
-      .gt("absence_quantity", 0)
-      .order("period_start", { ascending: false });
-    if (historicalError) {
-      setHistoricalAbsences([]);
-      setError(previous => previous || historicalError.message);
-      return;
-    }
-
-    const baseRows = (historicalData ?? []) as HistoricalAbsence[];
-    const { data: annotations, error: annotationsError } = await db
-      .from("historical_kpi_annotations")
-      .select("historical_kpi_data_id,absence_display_date,absence_display_end_date,absence_display_type,absence_display_quantity,absence_display_justification,absence_display_notes")
-      .in("historical_kpi_data_id", baseRows.map(row => row.id));
-    setHistoricalAnnotationsReady(!annotationsError);
-    const annotationById = new Map<string, any>(
-      (annotations ?? []).map((item: any) => [item.historical_kpi_data_id, item]),
-    );
-    setHistoricalAbsences(baseRows.map(row => ({
-      ...row,
-      ...(annotationById.get(row.id) ?? {}),
-    })));
+    if (operational.error) setError("Não foi possível carregar os lançamentos: " + operational.error.message);
+    if (historical.error) setError(previous => previous || "Não foi possível carregar o histórico da BASE: " + historical.error.message);
   }
 
   async function loadOptions() {
@@ -167,6 +149,8 @@ export function Ocorrencias() {
     end === "2026-01-20" ? "2025-12-11" : start;
   const historicalDisplayStart = (row: HistoricalAbsence) =>
     row.absence_display_date || displayPeriodStart(row.period_start ?? "", row.period_end ?? "");
+  const historicalDisplayEnd = (row: HistoricalAbsence) =>
+    row.absence_display_end_date || (row.absence_display_date ? "" : row.period_end ?? "");
   const employeesForFilter = employees.filter(e => (!companyFilter || e.company_id === companyFilter) && (!selectedPeriod || ((!e.hire_date || e.hire_date <= selectedPeriod.end_date) && (!e.termination_date || e.termination_date >= selectedPeriod.start_date))));
   const companyEmployees = employees.filter(e => !companyFilter || e.company_id === companyFilter);
   const companyEmployeeIds = new Set(companyEmployees.map(e => e.id));
@@ -394,7 +378,7 @@ export function Ocorrencias() {
       ...filteredHistoricalAbsences.map(row => ({
         "Funcionário": row.employee_name ?? "",
         "Data inicial": formatDate(historicalDisplayStart(row)),
-        "Data final": formatDate(row.absence_display_end_date || row.period_end || ""),
+        "Data final": formatDate(historicalDisplayEnd(row)),
         "Tipo": row.absence_display_type || "Falta",
         "Quantidade": row.absence_display_quantity ?? row.absence_quantity,
         "Unidade": "dias",
@@ -591,7 +575,7 @@ export function Ocorrencias() {
             ) : (
               <tr key={"historical-" + item.row.id} className="transition-colors hover:bg-muted/25">
                 <td className="px-5 py-4 font-medium">{item.row.employee_name}</td>
-                <td className="px-5 py-4">{formatDate(item.row.absence_display_date || historicalDisplayStart(item.row))}{(item.row.absence_display_end_date || item.row.period_end) ? " → " + formatDate(item.row.absence_display_end_date || item.row.period_end) : ""}</td>
+                <td className="px-5 py-4">{formatDate(historicalDisplayStart(item.row))}{historicalDisplayEnd(item.row) && historicalDisplayEnd(item.row) !== historicalDisplayStart(item.row) ? " → " + formatDate(historicalDisplayEnd(item.row)) : ""}</td>
                 <td className="px-5 py-4">{item.row.absence_display_type || "Falta importada da BASE"}</td>
                 <td className="px-5 py-4">{displayHistoricalQuantity(item.row)}</td>
                 <td data-role-sensitive className="px-5 py-4 text-right"><button data-role-sensitive onClick={() => startHistoricalEdit(item.row)} className="mr-2 rounded-md border p-2" title="Editar"><Pencil className="h-4 w-4" /></button><span className="inline-block px-2 text-xs text-muted-foreground" title="Registro histórico: não excluir dados originais">BASE</span></td>

@@ -127,7 +127,10 @@ export function Atestados() {
       }
       setRows(safeRows as Certificate[]);
     }
-    const decl = await supabase.from("occurrences").select("id,employee_id,occurrence_date,quantity,notes,employees(full_name),occurrence_types!inner(code)").eq("occurrence_types.code", "declaracao_horas").order("occurrence_date", { ascending: false });
+    const decl = await fetchAllRows((from, to) => supabase.from("occurrences")
+      .select("id,employee_id,occurrence_date,quantity,notes,employees(full_name),occurrence_types!inner(code)")
+      .eq("occurrence_types.code", "declaracao_horas")
+      .order("occurrence_date", { ascending: false }).order("id").range(from, to));
     if (!decl.error) setDeclarations((decl.data ?? []) as unknown as Declaration[]);
     else {setDeclarations([]);setError(previous=>previous||"Não foi possível carregar as declarações: "+decl.error.message); }
     const { data: periodData } = await supabase.from("time_periods").select("id,start_date,end_date,status").order("start_date", { ascending: false });
@@ -137,27 +140,17 @@ export function Atestados() {
     // A BASE histórica contém totais por funcionário/competência, não lançamentos
     // individuais com data, CID ou motivo. Exibimos esses totais separadamente,
     // sem transformá-los em atestados/declarações operacionais nem afetar cálculos.
-    const historicalResult = await (supabase as any).from("historical_kpi_data")
-      .select("id,employee_id,employee_name,registration,period_id,reference_year,reference_month,certificate_minutes,declaration_minutes")
-      .or("certificate_minutes.gt.0,declaration_minutes.gt.0")
-      .order("reference_year", { ascending: false })
-      .order("reference_month", { ascending: false });
+    const historicalResult = await fetchAllRows((from, to) => (supabase as any)
+      .from("attendance_certificate_history").select("*")
+      .order("reference_year", { ascending: false }).order("reference_month", { ascending: false })
+      .order("id").range(from, to));
     if (historicalResult.error) {
-      setError(previous => previous || "Não foi possível carregar os totais históricos da BASE: " + historicalResult.error.message);
+      setError(previous => previous || "Não foi possível carregar o histórico da BASE: " + historicalResult.error.message);
       setHistoricalBaseRows([]);
     } else {
-      const { data: annotationData, error: annotationError } = await (supabase as any)
-        .from("historical_kpi_annotations")
-        .select("historical_kpi_data_id,certificate_type,certificate_cid,declaration_observation,certificate_display_start,certificate_display_end,certificate_display_days,certificate_display_notes,declaration_display_start,declaration_display_end,declaration_display_minutes,declaration_display_reason,certificate_details,declaration_details");
-      if (annotationError) {
-        setError(previous => previous || "Os campos complementares do histórico ainda precisam ser habilitados no banco de dados: " + annotationError.message);
-      }
-      const annotationsByHistoricalId = new Map((annotationData ?? []).map((item: any) => [item.historical_kpi_data_id, item]));
       const periodById = new Map(loadedPeriods.map(p => [p.id, p]));
       const historical = ((historicalResult.data ?? []) as HistoricalBaseRow[])
         .map(row => {
-          const annotation = annotationsByHistoricalId.get(row.id) as any;
-
           const period = periodById.get(row.period_id);
           // A competência histórica excepcional de jan/2026 foi fechada de 11/12/2025 a 20/01/2026.
           // Essa regra afeta apenas a identificação exibida nesta lista histórica, sem alterar períodos ou cálculos.
@@ -167,10 +160,6 @@ export function Atestados() {
           const toISO = (date: Date) => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
           return {
             ...row,
-            ...(annotation??{}),
-            certificate_type: annotation?.certificate_type ?? null,
-            certificate_cid: annotation?.certificate_cid ?? null,
-            declaration_observation: annotation?.declaration_observation ?? null,
             period_start: isExceptionalJan2026 ? "2025-12-11" : (period?.start_date ?? toISO(fallbackStart)),
             period_end: isExceptionalJan2026 ? "2026-01-20" : (period?.end_date ?? toISO(fallbackEnd)),
           };
