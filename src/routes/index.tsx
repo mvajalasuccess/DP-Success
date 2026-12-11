@@ -84,8 +84,9 @@ function Dashboard() {
   const [accessRole, setAccessRole] = useState<string | null | undefined>(undefined);
   const [allowedScreens,setAllowedScreens]=useState<string[]>([]);
   const isConsulta = accessRole !== "administrador";
-  const canView = (key: ScreenKey) => canReadFinancials(accessRole) ||
-    (accessRole === "convidado_junior" && isManagerScreen(key) && allowedScreens.includes(key));
+  const canView = useCallback((key: ScreenKey) => canReadFinancials(accessRole) ||
+    (accessRole === "convidado_junior" && isManagerScreen(key) && allowedScreens.includes(key)),
+  [accessRole, allowedScreens]);
 
   useEffect(() => {
     let active = true;
@@ -142,7 +143,7 @@ function Dashboard() {
   }, [router, screen, publicHref]);
 
   const navigateToScreen = useCallback((target: ScreenKey) => {
-    if (accessRole !== "administrador" && (accessRole !== "convidado" || !allowedScreens.includes(target) || (target === "parametros" || target === "auditoria"))) return;
+    if (!canView(target)) return;
     const url = new URL(window.location.href);
     url.pathname = "/";
     url.searchParams.set("tela", target);
@@ -150,7 +151,7 @@ function Dashboard() {
     if (destination.href !== window.location.href) {
       router.history.push(destination.pathname + destination.search + destination.hash);
     }
-  }, [router, accessRole, allowedScreens]);
+  }, [router, canView]);
 
   useEffect(() => {
     const onNavigate = (event: Event) => {
@@ -162,9 +163,9 @@ function Dashboard() {
   }, [navigateToScreen]);
 
   useEffect(() => {
-    if(accessRole !== "convidado" || allowedScreens.includes(screen)) return;
-    void (supabase as any).rpc("log_system_activity", {_action:"ACCESS_DENIED",_entity:screen});
-  }, [screen, accessRole, allowedScreens.join(",")]);
+    if (!accessRole || canView(screen)) return;
+    void (supabase as any).rpc("log_system_activity", { _action: "ACCESS_DENIED", _entity: screen });
+  }, [screen, accessRole, canView]);
   const Screen = screen === "dashboard" ? null : screenComponents[screen];
 
   return (
