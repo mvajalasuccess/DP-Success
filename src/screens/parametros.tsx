@@ -292,7 +292,7 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
               <span className="text-sm font-medium">Acesso aos módulos</span>
               <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-medium text-primary">{viewOnly ? (p.guest_tier === "master" ? "Consulta completa" : "Consulta limitada") : "Acesso total · visualizar e editar"}</span>
             </div>
-            <p className="mt-2 text-xs text-muted-foreground">{viewOnly ? "Pode criar ocorrências informativas no Diário. Alterações e exclusões são reservadas ao Administrador." : "Este usuário pode visualizar, criar, editar e excluir os registros do sistema."}</p>
+            <p className="mt-2 text-xs text-muted-foreground">{viewOnly ? "Pode criar ocorrências e atribuir pontuação no Diário. Alterações e exclusões são reservadas ao Administrador." : "Este usuário pode visualizar, criar, editar e excluir os registros do sistema."}</p>
           </div>
         </div>; })}</div>
       </Card>}
