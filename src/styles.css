@@ -1650,3 +1650,153 @@ label:has(> .dp-filter-control) {
   display: grid;
   gap: 0.375rem;
 }
+
+
+/* Phone layout and short viewports. Keep horizontal scrolling local to data tables. */
+.dp-table-scroll-hint {
+  display: none;
+}
+
+.dp-wide-table:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: -2px;
+}
+
+@media (width < 64rem) {
+  .dp-mobile-topbar {
+    min-block-size: 3.5rem;
+    padding-block-start: env(safe-area-inset-top, 0px);
+    padding-inline-start: max(1rem, env(safe-area-inset-left, 0px));
+    padding-inline-end: max(1rem, env(safe-area-inset-right, 0px));
+  }
+
+  .dp-sidebar.dp-mobile-nav {
+    position: fixed;
+    box-sizing: border-box;
+    padding-block-start: env(safe-area-inset-top, 0px);
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+    padding-inline-start: env(safe-area-inset-left, 0px);
+  }
+
+  .dp-mobile-nav .dp-sidebar-header,
+  .dp-mobile-nav .dp-sidebar-footer {
+    flex-shrink: 0;
+  }
+
+  .dp-mobile-nav .dp-sidebar-item,
+  .dp-mobile-nav .dp-sidebar-group-label,
+  .dp-mobile-nav .dp-sidebar-logout {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (width < 40rem) {
+  .dp-app-main,
+  .dp-app-main > :has(> .dp-screen-topbar) {
+    min-block-size: calc(100dvh - 3.5rem);
+  }
+
+  .dp-app-main .dp-screen-topbar {
+    display: none;
+  }
+
+  .dp-app-main > :has(> .dp-screen-topbar) > :is(main, .dp-screen-content) {
+    padding-inline: 0.75rem !important;
+    padding-block: 0.875rem max(1.25rem, env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .dp-app-main :is(main, .dp-screen-content) > .relative.isolate {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 1rem;
+  }
+
+  .dp-app-main :is(main, .dp-screen-content) > .relative.isolate > * {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .dp-app-main :is(main, .dp-screen-content) > .relative.isolate > .flex {
+    flex-wrap: wrap;
+  }
+
+  :where(.dp-app-main, .dp-dialog-content) :is(
+    select, textarea, input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="range"])
+  ) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    font-size: 1rem;
+  }
+
+  .dp-app-main .dp-filter-control {
+    min-block-size: 2.75rem;
+  }
+
+  /* Legacy screen forms share a fixed overlay; scroll the panel independently. */
+  .dp-app-main [class~="fixed"][class~="inset-0"][class~="items-center"][class~="justify-center"]:not([data-state]) {
+    padding: max(0.625rem, env(safe-area-inset-top, 0px))
+      max(0.625rem, env(safe-area-inset-right, 0px))
+      max(0.625rem, env(safe-area-inset-bottom, 0px))
+      max(0.625rem, env(safe-area-inset-left, 0px));
+  }
+
+  .dp-app-main [class~="fixed"][class~="inset-0"][class~="items-center"][class~="justify-center"]:not([data-state]) > :first-child {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    max-block-size: 100%;
+    overscroll-behavior: contain;
+    overflow-y: auto;
+  }
+
+  .dp-dialog-content[role="dialog"] {
+    inline-size: calc(100% - 1.5rem);
+    max-block-size: calc(100dvh - max(0.75rem, env(safe-area-inset-top, 0px)) - max(0.75rem, env(safe-area-inset-bottom, 0px)));
+    padding: 1rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 0.75rem;
+  }
+
+  .dp-dialog-content[role="dialog"] > button:last-child {
+    top: 0.375rem;
+    right: 0.375rem;
+    display: grid;
+    width: 2.75rem;
+    height: 2.75rem;
+    place-items: center;
+  }
+
+  .dp-dialog-content[role="dialog"] > :first-child {
+    min-inline-size: 0;
+    padding-inline-end: 2.25rem;
+  }
+
+  .dp-app-main :is(.dp-wide-table, [class~="overflow-auto"], [class~="overflow-x-auto"]):has(> table) {
+    max-inline-size: 100%;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dp-app-main :is(.dp-wide-table, [class~="overflow-auto"], [class~="overflow-x-auto"]):has(> table) :is(th, td) {
+    padding-inline: 0.625rem;
+  }
+
+  .dp-app-main .dp-wide-table :is(col:first-child, th:first-child[class~="sticky"], td:first-child[class~="sticky"]) {
+    inline-size: 8rem;
+    min-inline-size: 8rem;
+    max-inline-size: 8rem;
+    overflow-wrap: anywhere;
+  }
+
+  .dp-app-main .dp-wide-table[class~="overflow-auto"] {
+    max-block-size: 68dvh;
+  }
+
+  .dp-table-scroll-hint {
+    display: block;
+    margin-block: 0;
+    padding: 0.5rem 0.625rem;
+    color: var(--color-muted-foreground);
+    font-size: 0.75rem;
+  }
+}

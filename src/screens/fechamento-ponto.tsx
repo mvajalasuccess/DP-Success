@@ -627,7 +627,9 @@ export function PointClosing() {
             <Card className="mt-4 overflow-hidden">
               {loadingRows ? <div className="p-8 text-center text-muted-foreground">Carregando fechamento...</div> :
               visibleHistoricalRows.length === 0 ? <div className="p-8 text-center text-muted-foreground">Nenhum lançamento encontrado para esta empresa na competência.</div> :
-              <div className="max-h-[calc(100vh-260px)] overflow-auto"><table className="min-w-[1650px] w-full table-auto text-xs leading-tight"><colgroup><col className="w-[270px] min-w-[270px]" /><col span={13} className="min-w-[96px]" /></colgroup>
+              <>
+                  <p className="dp-table-scroll-hint">Deslize a tabela para ver as outras colunas.</p>
+                  <div className="dp-wide-table max-h-[calc(100vh-260px)] overflow-auto" role="region" aria-label="Tabela do fechamento de ponto" tabIndex={0}><table className="min-w-[1650px] w-full table-auto text-xs leading-tight"><colgroup><col className="w-[270px] min-w-[270px]" /><col span={13} className="min-w-[96px]" /></colgroup>
                 <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur"><tr>{["Funcionário","Previstas","Trabalhadas","Faltas","Atestados","Declaração","Abonos","Débito","HE 60%","HE 60%+20%","HE 100%","HE 20%","Interjornada","Ação"].map(h => <th key={h} className={`px-2 py-2.5 text-left font-semibold whitespace-normal ${h === "Funcionário" ? "sticky left-0 z-20 min-w-[270px] w-[270px] bg-muted" : "min-w-[96px]"}`}>{h}</th>)}</tr></thead>
                 <tbody className="divide-y">{visibleHistoricalRows.map(row => editingRow?.id === row.id ? (
                   <tr key={row.id} className="bg-primary/5">
@@ -644,7 +646,7 @@ export function PointClosing() {
                     <td className="px-2 py-2"><div className="flex items-center gap-1.5">{canEditOfficialCorrections && <button data-role-sensitive onClick={() => beginEdit(row)} className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px"><Pencil className="h-3.5 w-3.5" /> Editar</button>}{row.has_manual_override && <span className="text-[11px] font-medium text-primary">Ajustado</span>}</div></td>
                   </tr>
                 ))}</tbody>
-              </table></div>}
+              </table></div></>}
             </Card>
           </div>
         ) : (

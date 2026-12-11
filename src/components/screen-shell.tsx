@@ -38,7 +38,7 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
           <button type="button" onClick={onClose} className="text-sm text-muted-foreground">Fechar</button>
         </div>
         <div className="mt-5">{children}</div>
-        <div className="mt-6 flex justify-end gap-2">{footer}</div>
+        <div className="mt-6 flex flex-wrap justify-end gap-2">{footer}</div>
       </div>
     </div>
   );

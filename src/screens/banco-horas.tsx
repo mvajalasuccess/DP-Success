@@ -322,15 +322,15 @@ export function BankHours() {
             const open = expanded === r.period.id;
             return (
               <Card key={r.period.id} className="overflow-hidden">
-                <button type="button" onClick={() => setExpanded(open ? "" : r.period.id)} className="flex w-full flex-col gap-4 p-5 text-left hover:bg-muted/30 md:flex-row md:items-center md:justify-between">
+                <button type="button" aria-expanded={open} onClick={() => setExpanded(open ? "" : r.period.id)} className="flex w-full flex-col gap-3 p-3.5 text-left sm:gap-4 sm:p-5 hover:bg-muted/30 md:flex-row md:items-center md:justify-between">
                   <div>
                     <p className="text-lg font-bold">{periodRangeLabel(r.period)}</p>
                     <span className="mt-1 inline-block rounded-full bg-muted px-2.5 py-1 text-xs">{PERIOD_STATUS_LABEL[r.period.status]}</span>
                   </div>
-                  <div className="flex items-center gap-6">
-                    <div className="text-right"><p className="text-xs text-muted-foreground">Saldo do mês</p><p className={`text-xl font-bold ${cls(r.monthBalance)}`}>{minutesToHours(r.monthBalance, true)}</p></div>
-                    <div className="text-right"><p className="text-xs text-muted-foreground">Saldo disponível</p><p className={`font-semibold ${cls(r.accumulated)}`}>{minutesToHours(r.accumulated, true)}</p></div>
-                    <div className="text-right"><p className="text-xs text-muted-foreground">Débito / atrasos</p><p className="font-semibold text-destructive">{minutesToHours(-r.composition.debit)}</p></div>
+                  <div className="grid w-full grid-cols-[repeat(3,minmax(0,1fr))_auto] items-start gap-2 md:flex md:w-auto md:items-center md:gap-6">
+                    <div className="min-w-0 text-left md:text-right"><p className="text-xs text-muted-foreground">Saldo do mês</p><p className={`text-xl font-bold ${cls(r.monthBalance)}`}>{minutesToHours(r.monthBalance, true)}</p></div>
+                    <div className="min-w-0 text-left md:text-right"><p className="text-xs text-muted-foreground">Saldo disponível</p><p className={`font-semibold ${cls(r.accumulated)}`}>{minutesToHours(r.accumulated, true)}</p></div>
+                    <div className="min-w-0 text-left md:text-right"><p className="text-xs text-muted-foreground">Débito / atrasos</p><p className="font-semibold text-destructive">{minutesToHours(-r.composition.debit)}</p></div>
 
                     {open ? <ChevronUp className="h-5 w-5 text-muted-foreground" /> : <ChevronDown className="h-5 w-5 text-muted-foreground" />}
                   </div>

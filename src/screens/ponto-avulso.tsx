@@ -572,7 +572,9 @@ function CardEditor({ card, canEdit, onDirty, onReload, onUpdate, onDelete }: {
           </div>
           <p className="text-xs text-muted-foreground" aria-live="polite">{totals.reviewed} {totals.reviewed === 1 ? "dia apurado" : "dias apurados"} · {totals.pending} {totals.pending === 1 ? "pendência" : "pendências"}</p>
         </div>
-        <div className="overflow-x-auto">
+        <>
+                  <p className="dp-table-scroll-hint">Deslize a tabela para ver as outras colunas.</p>
+                  <div className="dp-wide-table overflow-x-auto" role="region" aria-label="Tabela do cartão de ponto" tabIndex={0}>
           <table ref={punchesTable} className="w-full min-w-[1000px] text-left text-xs">
             <thead className="bg-muted">
               <tr>
@@ -630,7 +632,7 @@ function CardEditor({ card, canEdit, onDirty, onReload, onUpdate, onDelete }: {
               })}
             </tbody>
           </table>
-        </div>
+        </div></>
         <p className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-5">
           Preencha os pares em ordem. Use Ausência para registrar débito sem batidas, Abonado para cobrir as horas faltantes, Dispensado para zerar a jornada e Virada de dia para saídas após a meia-noite.
         </p>

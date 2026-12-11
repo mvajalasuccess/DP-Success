@@ -1,3 +1,4 @@
+import * as MobileMenu from "@radix-ui/react-dialog";
 import { createFileRoute, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { CalendarCheck, CalendarX, ChevronDown, ChevronLeft, ClipboardCheck, Clock3, FilePenLine, FolderOpen, Gauge, LogOut, Settings, Menu, UsersRound, WalletCards, Save, TrendingUp, Stethoscope, Timer, X, Pencil, Trash2, CheckCircle2, RotateCcw, type LucideIcon } from "lucide-react";
@@ -233,18 +234,13 @@ function AppShell({
   }, [screen]);
 
   useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMobileMenuOpen(false);
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const closeOnDesktop = (event: MediaQueryListEvent) => {
+      if (event.matches) setMobileMenuOpen(false);
     };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [mobileMenuOpen]);
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, []);
 
   useEffect(() => {
     if (!collapsedFlyout) return;
@@ -309,50 +305,60 @@ function AppShell({
 
   return (
     <div className={isConsulta ? "role-consulta min-h-screen bg-background" : "min-h-screen bg-background"}>
-      <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-background/95 px-4 shadow-sm backdrop-blur lg:hidden">
-        <a {...planningBrandLink} className="flex min-w-0 items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <Clock3 className="h-5 w-5 shrink-0 dp-sidebar-brand-icon" strokeWidth={1.8} aria-hidden="true" />
-          <span className="truncate font-display text-sm font-semibold tracking-tight dp-sidebar-brand-title">DPSUCCESS</span>
-        </a>
-        <button type="button" onClick={() => setMobileMenuOpen(true)} aria-expanded={mobileMenuOpen} aria-haspopup="dialog" className="inline-flex min-h-10 items-center gap-2 border px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <Menu className="h-4 w-4" /> Menu
-        </button>
-      </div>
-
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-[70] bg-foreground/40 lg:hidden">
-          <button type="button" className="absolute inset-0 h-full w-full cursor-default" onClick={() => setMobileMenuOpen(false)} aria-label="Fechar menu de navegação" />
-          <aside role="dialog" aria-modal="true" aria-label="Menu de navegação" className="dp-sidebar relative z-10 flex h-full w-[min(88vw,22rem)] flex-col border-r">
-            <div className="dp-sidebar-header flex h-[76px] shrink-0 items-center justify-between border-b px-4">
-              <a {...planningBrandLink} className="flex min-w-0 items-center gap-3 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring">
-                <Clock3 className="h-5 w-5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                <div className="min-w-0"><p className="font-display text-base font-bold tracking-tight">DP SUCCESS</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.12em]">RH · DP · GESTÃO</p></div>
-              </a>
-              <button type="button" onClick={() => setMobileMenuOpen(false)} className="flex h-10 w-10 shrink-0 items-center justify-center transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring" aria-label="Fechar menu"><X className="h-5 w-5" strokeWidth={1.8} /></button>
-            </div>
-            <nav aria-label="Navegação principal" className="dp-sidebar-nav sidebar-scrollbar-hidden flex-1 overflow-y-auto p-3">
-              {groups.map(group => (
-                <section key={group.id} className="dp-sidebar-group mb-3">
-                  <button type="button" onClick={() => group.setOpen(value => !value)} className={sectionButtonClass(group.id === activeGroup)} aria-expanded={group.open}>
-                    <span>{group.label}</span><ChevronDown className={`h-4 w-4 transition-transform duration-150 ${group.open ? "rotate-0" : "-rotate-90"}`} strokeWidth={1.8} />
-                  </button>
-                  {group.open && <div className="mt-1 space-y-1">
-                    {group.items.map(([label, key, Icon]) => (
-                      <button key={key} type="button" onClick={() => go(key)} aria-current={screen === key ? "page" : undefined} className={`dp-sidebar-item relative flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium transition-colors duration-150 ${screen === key ? "dp-sidebar-item-active font-semibold" : ""}`}>
-                        <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={1.8} /><span>{label}</span>
-                      </button>
-                    ))}
-                  </div>}
-                </section>
-              ))}
-              {canView("ponto-avulso") && <button type="button" onClick={() => go("ponto-avulso")} aria-current={screen === "ponto-avulso" ? "page" : undefined} className={`dp-sidebar-item relative flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium transition-colors duration-150 ${screen === "ponto-avulso" ? "dp-sidebar-item-active font-semibold" : ""}`}>
-                <ManualTimeIcon aria-hidden="true" className="h-[18px] w-[18px] shrink-0" strokeWidth={1.8} /><span>Ponto Avulso</span>
-              </button>}
-            </nav>
-            <SidebarProfile canOpenSettings={canOpenSettings} collapsed={false} onNavigate={go} />
-          </aside>
+      <MobileMenu.Root open={mobileMenuOpen} onOpenChange={(open) => {
+        if (open) groups.find(group => group.id === activeGroup)?.setOpen(true);
+        setMobileMenuOpen(open);
+      }}>
+        <div className="dp-mobile-topbar sticky top-0 z-30 flex items-center justify-between gap-2 border-b bg-background/95 px-4 shadow-sm backdrop-blur lg:hidden">
+          <a {...planningBrandLink} className="flex min-w-0 items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <Clock3 className="h-5 w-5 shrink-0 dp-sidebar-brand-icon" strokeWidth={1.8} aria-hidden="true" />
+            <span className="truncate font-display text-sm font-semibold tracking-tight dp-sidebar-brand-title">DPSUCCESS</span>
+          </a>
+          <MobileMenu.Trigger asChild>
+            <button type="button" className="inline-flex min-h-11 shrink-0 items-center gap-2 border px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Menu className="h-4 w-4" aria-hidden="true" /> Menu
+            </button>
+          </MobileMenu.Trigger>
         </div>
-      )}
+
+        <MobileMenu.Portal>
+          <MobileMenu.Overlay className="fixed inset-0 z-[70] bg-foreground/40 lg:hidden" />
+          <MobileMenu.Content aria-describedby={undefined} asChild>
+            <aside className="dp-sidebar dp-mobile-nav fixed inset-y-0 left-0 z-[71] flex w-[min(88vw,22rem)] flex-col border-r lg:hidden">
+              <MobileMenu.Title className="sr-only">Menu de navegação</MobileMenu.Title>
+              <div className="dp-sidebar-header flex h-[76px] shrink-0 items-center justify-between border-b px-4">
+                <a {...planningBrandLink} className="flex min-w-0 items-center gap-3 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring">
+                  <Clock3 className="h-5 w-5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+                  <div className="min-w-0"><p className="font-display text-base font-bold tracking-tight">DP SUCCESS</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.12em]">RH · DP · GESTÃO</p></div>
+                </a>
+                <MobileMenu.Close asChild>
+                  <button type="button" className="flex h-11 w-11 shrink-0 items-center justify-center transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring" aria-label="Fechar menu"><X className="h-5 w-5" strokeWidth={1.8} /></button>
+                </MobileMenu.Close>
+              </div>
+              <nav aria-label="Navegação principal" className="dp-sidebar-nav min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+                {groups.map(group => (
+                  <section key={group.id} className="dp-sidebar-group mb-3">
+                    <button type="button" onClick={() => group.setOpen(value => !value)} className={sectionButtonClass(group.id === activeGroup)} aria-expanded={group.open}>
+                      <span>{group.label}</span><ChevronDown className={`h-4 w-4 transition-transform duration-150 ${group.open ? "rotate-0" : "-rotate-90"}`} strokeWidth={1.8} />
+                    </button>
+                    {group.open && <div className="mt-1 space-y-1">
+                      {group.items.map(([label, key, Icon]) => (
+                        <button key={key} type="button" onClick={() => go(key)} aria-current={screen === key ? "page" : undefined} className={`dp-sidebar-item relative flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium transition-colors duration-150 ${screen === key ? "dp-sidebar-item-active font-semibold" : ""}`}>
+                          <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={1.8} /><span>{label}</span>
+                        </button>
+                      ))}
+                    </div>}
+                  </section>
+                ))}
+                {canView("ponto-avulso") && <button type="button" onClick={() => go("ponto-avulso")} aria-current={screen === "ponto-avulso" ? "page" : undefined} className={`dp-sidebar-item relative flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium transition-colors duration-150 ${screen === "ponto-avulso" ? "dp-sidebar-item-active font-semibold" : ""}`}>
+                  <ManualTimeIcon aria-hidden="true" className="h-[18px] w-[18px] shrink-0" strokeWidth={1.8} /><span>Ponto Avulso</span>
+                </button>}
+              </nav>
+              <SidebarProfile canOpenSettings={canOpenSettings} collapsed={false} onNavigate={go} />
+            </aside>
+          </MobileMenu.Content>
+        </MobileMenu.Portal>
+      </MobileMenu.Root>
 
       <aside aria-label="Barra lateral principal" className={`dp-sidebar ${collapsed ? "dp-sidebar-collapsed" : ""} fixed inset-y-0 left-0 z-40 hidden border-r transition-[width] duration-300 ease-in-out lg:flex lg:flex-col ${collapsed ? "w-[76px]" : "w-[248px]"}`}>
         <div className={`dp-sidebar-header flex h-[82px] shrink-0 items-center border-b ${collapsed ? "flex-col justify-center gap-1 px-2" : "justify-between px-4"}`}>
@@ -1003,16 +1009,16 @@ function DashboardHome({ canManageDivergences }: { canManageDivergences: boolean
             </label>
           </Card>
           {loadError && <p role="alert" className="mt-3 text-sm text-destructive">Falha ao carregar os dados. {loadError}</p>}
-          <section className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <section className="mt-6 grid gap-3 min-[375px]:grid-cols-2 sm:gap-4 xl:grid-cols-4">
             {cards.map(([label, value, Icon, detail]) => (
-              <Card key={label} className="p-5">
-                <div className="flex items-start justify-between gap-3">
+              <Card key={label} className="min-w-0 p-3.5 sm:p-5">
+                <div className="flex items-start justify-between gap-2 sm:gap-3">
                   <div className="min-w-0">
                     <p className="text-sm text-muted-foreground">{label}</p>
-                    <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums">{loadingAttendance || loadError ? "—" : value}</p>
+                    <p className="mt-2 break-words text-xl font-bold tracking-tight tabular-nums sm:text-2xl">{loadingAttendance || loadError ? "—" : value}</p>
                     <p className="mt-1 text-xs text-muted-foreground">{loadingAttendance || loadError ? "" : detail}</p>
                   </div>
-                  <div className="rounded-xl bg-primary/10 p-2.5 text-primary"><Icon className="h-5 w-5" /></div>
+                  <div className="shrink-0 rounded-xl bg-primary/10 p-1.5 text-primary sm:p-2.5"><Icon className="h-4 w-4 sm:h-5 sm:w-5" /></div>
                 </div>
               </Card>
             ))}

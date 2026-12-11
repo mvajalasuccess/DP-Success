@@ -582,7 +582,9 @@ export function Comparativos() {
           <div><h2 className="font-semibold">Comparação lado a lado por colaborador</h2><p className="mt-1 text-xs text-muted-foreground">Funcionários nas linhas e indicadores nas colunas para comparar os valores diretamente.</p></div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground"><FileSpreadsheet className="h-4 w-4" />Tabela comparativa</div>
         </div>
-        <div className="overflow-x-auto bg-inherit">
+        <>
+                  <p className="dp-table-scroll-hint">Deslize a tabela para ver as outras colunas.</p>
+                  <div className="dp-wide-table overflow-x-auto bg-inherit" role="region" aria-label="Tabela comparativa" tabIndex={0}>
           <table className="w-full min-w-[1250px] bg-inherit text-center text-sm">
             <thead className="sticky top-0 bg-muted/70 text-xs uppercase tracking-wide text-muted-foreground">
               <tr>
@@ -604,7 +606,7 @@ export function Comparativos() {
               {loading && <tr><td colSpan={9} className="px-5 py-10 text-center text-sm text-muted-foreground">Carregando comparativos...</td></tr>}
             </tbody>
           </table>
-        </div>
+        </div></>
       </Card>
       <p className="mt-4 text-xs text-muted-foreground">Os gráficos usam os mesmos valores carregados para a tabela. Interjornada permanece em coluna própria e não é incorporada às categorias de horas extras.</p>
     </main>
