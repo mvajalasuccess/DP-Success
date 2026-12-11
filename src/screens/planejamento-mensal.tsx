@@ -250,7 +250,35 @@ export function PlanejamentoMensal() {
         <Card className="p-5"><h3 className="font-semibold">Resumo do mês</h3><div className="mt-3 grid grid-cols-2 gap-3">{([{kind:"birthday",label:"Aniversários"},{kind:"holiday",label:"Feriados"},{kind:"vacation",label:"Férias programadas"},{kind:"recess",label:"Prestadores em recesso"},{kind:"training",label:"Treinamentos"},{kind:"exam",label:"Exames"},{kind:"task",label:"Prazos"},{kind:"absence",label:"Faltas"},{kind:"dayOff",label:"Folgas"},{kind:"certificate",label:"Atestados"},{kind:"declaration",label:"Declarações"},{kind:"other",label:"Acontecimentos"}] as const).map(x=><div key={x.kind} className="rounded-sm bg-muted/40 p-3"><div className="flex items-center gap-2 text-xs text-muted-foreground"><EventIcon kind={x.kind}/>{x.label}</div><p className="mt-2 text-xl font-semibold">{loading||unavailable?"—":(x.kind==="recess")?new Set(monthEvents.filter(e=>e.kind===x.kind).map(e=>e.employeeId).filter(Boolean)).size:new Set(monthEvents.filter(e=>e.kind===x.kind).map(e=>e.groupId||e.id)).size}</p></div>)}</div></Card></div>
       </div>
       <DashboardDivergences competence="" />
-      <Card className="rounded-sm overflow-hidden"><div className={"flex flex-wrap items-center justify-between gap-3 px-5 py-4"+(monthListExpanded?" border-b":"")}><div><h3 className="font-semibold">Todos os compromissos do mês</h3><p className="mt-1 text-xs text-muted-foreground">Selecione um compromisso para abrir o dia correspondente.</p></div><button type="button" aria-expanded={monthListExpanded} aria-controls="monthly-commitments-list" className={btnOutline} onClick={()=>setMonthListExpanded(v=>!v)}>{monthListExpanded?<ChevronUp className="h-4 w-4"/>:<ChevronDown className="h-4 w-4"/>}{monthListExpanded?"Minimizar":"Expandir"}</button></div><div id="monthly-commitments-list" hidden={!monthListExpanded}>{loading?<div className="p-8 text-center text-sm text-muted-foreground">Carregando...</div>:unavailable?<div className="p-8 text-center text-sm text-muted-foreground">Compromissos indisponíveis.</div>:monthEvents.length===0?<div className="p-8 text-center text-sm text-muted-foreground">Nenhum compromisso encontrado para este mês.</div>:<div className="divide-y">{monthEvents.map(e=><button key={e.id} onClick={()=>setSelectedDay(e.date)} className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-muted/30"><span className="w-16 shrink-0 text-xs font-medium text-muted-foreground">{dateLabel(e.date)}</span><span className="rounded-sm bg-muted p-2"><EventIcon kind={e.kind}/></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{e.title}</span><span className="mt-0.5 block text-xs text-muted-foreground">{labels[e.kind]} · {e.detail}</span></span><ChevronRight className="h-4 w-4 text-muted-foreground"/></button>)}</div>}</div></Card>
+      <Card className="overflow-hidden rounded-sm">
+        <div className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-3 sm:gap-x-4 sm:px-5 ${monthListExpanded ? "border-b py-3 sm:py-4" : "py-2"}`}>
+          <h3 className="min-w-0 text-sm font-semibold leading-snug sm:text-base">Todos os compromissos do mês</h3>
+          <button type="button" aria-expanded={monthListExpanded} aria-controls="monthly-commitments-list"
+            className={`${btnOutline} min-h-11 justify-self-end whitespace-nowrap px-2 text-xs sm:px-3 sm:text-sm ${monthListExpanded ? "row-span-2" : ""}`}
+            onClick={()=>setMonthListExpanded(value=>!value)}>
+            {monthListExpanded ? <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" /> : <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />}
+            {monthListExpanded ? "Minimizar" : "Expandir"}
+          </button>
+          {monthListExpanded && <p className="mt-1 text-xs text-muted-foreground">Selecione um compromisso para abrir o dia correspondente.</p>}
+        </div>
+        <div id="monthly-commitments-list" hidden={!monthListExpanded}>
+          {loading ? <div className="p-8 text-center text-sm text-muted-foreground">Carregando...</div> :
+            unavailable ? <div className="p-8 text-center text-sm text-muted-foreground">Compromissos indisponíveis.</div> :
+            monthEvents.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">Nenhum compromisso encontrado para este mês.</div> :
+            <div className="divide-y">
+              {monthEvents.map(event=><button key={event.id} type="button" onClick={()=>setSelectedDay(event.date)}
+                className="flex w-full items-center gap-2 px-3 py-3 text-left hover:bg-muted/30 sm:gap-3 sm:px-5">
+                <span className="shrink-0 text-xs font-medium text-muted-foreground">{dateLabel(event.date)}</span>
+                <span className="hidden rounded-sm bg-muted p-2 min-[375px]:inline-flex"><EventIcon kind={event.kind}/></span>
+                <span className="min-w-0 flex-1">
+                  <span className="block break-words text-sm font-medium">{event.title}</span>
+                  <span className="mt-0.5 block break-words text-xs text-muted-foreground">{labels[event.kind]} · {event.detail}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </button>)}
+            </div>}
+        </div>
+      </Card>
     </main>
     {form&&canManage&&<Modal title={form.id?"Editar acontecimento":"Novo acontecimento"} onClose={closeEvent} footer={<>
       {form.id&&<button data-role-sensitive type="button" disabled={saving} className={btnDanger} onClick={()=>setConfirmDelete(true)}><Trash2 className="h-4 w-4"/>Excluir</button>}

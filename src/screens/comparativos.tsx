@@ -1,4 +1,4 @@
-import { ArrowLeft, BarChart3, Users, CalendarRange, Clock3, FileSpreadsheet, TrendingUp, Check, ListChecks, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, BarChart3, Users, CalendarRange, Clock3, FileSpreadsheet, TrendingUp, Check, ListChecks, SlidersHorizontal, ChevronDown } from "lucide-react";
 import { ChartEmployeesDialog, useChartEmployees } from "@/components/chart-employees-dialog";
 import { Card } from "@/components/ui/card";
 import { useEffect, useMemo, useState } from "react";
@@ -395,9 +395,12 @@ export function Comparativos() {
 
   const columns: [keyof Totals, string][] = [
     ["he60", "HE 60%"], ["he60_20", "HE 60% + 20% noturno"], ["he100", "HE 100%"], ["he20", "HE 20%"],
-    ["interjornada", "Interjornada"], ["debitos", "Débitos"]
+    ["interjornada", "Interjornada"], ["debitos", "Débitos"], ["faltas", "Faltas (dias)"], ["atestados", "Atestados (dias)"],
   ];
-
+  const formatComparisonValue = (key: keyof Totals, value: number) =>
+    key === "faltas" || key === "atestados"
+      ? value.toLocaleString("pt-BR", { maximumFractionDigits: 2 })
+      : fmt(value);
 
   const selectedEmployeeRows = useMemo(() => selectedEmployees
     .map(id => ({ id, employee: employees.find(e => e.id === id), totals: totals[id] ?? EMPTY }))
@@ -578,35 +581,65 @@ export function Comparativos() {
       </Card>
 
       <Card className="mt-5 overflow-hidden rounded-2xl border-border/70 shadow-sm">
-        <div className="flex flex-col gap-3 border-b bg-muted/20 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <div><h2 className="font-semibold">Comparação lado a lado por colaborador</h2><p className="mt-1 text-xs text-muted-foreground">Funcionários nas linhas e indicadores nas colunas para comparar os valores diretamente.</p></div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground"><FileSpreadsheet className="h-4 w-4" />Tabela comparativa</div>
+        <div className="flex flex-col gap-3 border-b bg-muted/20 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div>
+            <h2 className="font-semibold">Comparação por colaborador</h2>
+            <p className="mt-1 text-xs text-muted-foreground sm:hidden">Toque no nome para ver as horas, faltas e atestados.</p>
+            <p className="mt-1 hidden text-xs text-muted-foreground sm:block">Compare os indicadores lado a lado na tabela.</p>
+          </div>
+          <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex"><FileSpreadsheet className="h-4 w-4" />Tabela comparativa</div>
         </div>
-        <>
-                  <p className="dp-table-scroll-hint">Deslize a tabela para ver as outras colunas.</p>
-                  <div className="dp-wide-table overflow-x-auto bg-inherit" role="region" aria-label="Tabela comparativa" tabIndex={0}>
-          <table className="w-full min-w-[1250px] bg-inherit text-center text-sm">
-            <thead className="sticky top-0 bg-muted/70 text-xs uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="sticky left-0 z-20 min-w-[230px] px-4 py-3 font-semibold">Colaborador</th>
-                {columns.map(([, label]) => <th key={label} className="whitespace-nowrap px-4 py-3 font-semibold">{label}</th>)}
-                <th className="whitespace-nowrap px-4 py-3 font-semibold">Faltas (dias)</th>
-                <th className="whitespace-nowrap px-4 py-3 font-semibold">Atestados (dias)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/70 bg-inherit [&>tr+tr>th]:border-t [&>tr+tr>th]:border-t-[color-mix(in_oklab,var(--color-border)_78%,white)]">
-              {selectedEmployeeRows.map(({id, employee, totals: t}) => <tr key={id} className="group bg-inherit transition-colors hover:bg-muted/30">
-                <th scope="row" className="sticky left-0 z-[1] max-w-[300px] bg-inherit px-4 py-[0.7rem] font-medium text-[color:color-mix(in_oklab,var(--dp-premium-ink)_94%,white)] group-hover:bg-[oklch(0.97_0.018_165)]">{employee!.full_name}</th>
-                {columns.map(([key]) => <td key={key} className="whitespace-nowrap px-4 py-3.5 tabular-nums">{fmt(t[key])}</td>)}
-                <td className="whitespace-nowrap px-4 py-3.5 tabular-nums">{t.faltas.toLocaleString("pt-BR", {maximumFractionDigits: 2})}</td>
-                <td className="whitespace-nowrap px-4 py-3.5 tabular-nums">{t.atestados.toLocaleString("pt-BR", {maximumFractionDigits: 2})}</td>
-              </tr>)}
-              {!selectedEmployeeRows.length && <tr><td colSpan={9} className="px-5 py-12 text-center"><Users className="mx-auto mb-2 h-7 w-7 text-muted-foreground/40" /><p className="text-sm font-medium">Nenhum colaborador selecionado</p><p className="mt-1 text-xs text-muted-foreground">Escolha pelo menos um colaborador nos filtros acima.</p></td></tr>}
-              {!!selectedEmployeeRows.length && !selectedPeriods.length && <tr><td colSpan={9} className="px-5 py-10 text-center text-sm text-muted-foreground">Selecione pelo menos uma competência para carregar os dados.</td></tr>}
-              {loading && <tr><td colSpan={9} className="px-5 py-10 text-center text-sm text-muted-foreground">Carregando comparativos...</td></tr>}
-            </tbody>
-          </table>
-        </div></>
+
+        {!selectedEmployeeRows.length ? (
+          <div className="px-4 py-10 text-center">
+            <Users className="mx-auto mb-2 h-7 w-7 text-muted-foreground/40" aria-hidden="true" />
+            <p className="text-sm font-medium">Nenhum colaborador selecionado</p>
+            <p className="mt-1 text-xs text-muted-foreground">Escolha pelo menos um colaborador nos filtros acima.</p>
+          </div>
+        ) : !selectedPeriods.length ? (
+          <p className="px-4 py-10 text-center text-sm text-muted-foreground">Selecione pelo menos uma competência para carregar os dados.</p>
+        ) : loading ? (
+          <p role="status" className="px-4 py-10 text-center text-sm text-muted-foreground">Carregando comparativos...</p>
+        ) : (
+          <>
+            <div className="divide-y divide-border/70 sm:hidden">
+              {selectedEmployeeRows.map(({ id, employee, totals }) => (
+                <details key={id} className="group">
+                  <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                    <span className="min-w-0 break-words">{employee!.full_name}</span>
+                    <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground group-open:rotate-180" aria-hidden="true" />
+                  </summary>
+                  <dl className="divide-y divide-border/60 border-t bg-muted/20 px-4">
+                    {columns.map(([key, label]) => (
+                      <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 py-2 text-sm">
+                        <dt className="min-w-0 break-words text-muted-foreground">{label}</dt>
+                        <dd className="text-right font-medium tabular-nums">{formatComparisonValue(key, totals[key])}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
+              ))}
+            </div>
+            <div className="dp-wide-table hidden overflow-x-auto bg-inherit sm:block" role="region" aria-label="Tabela comparativa" tabIndex={0}>
+              <table className="w-full min-w-[1250px] bg-inherit text-center text-sm">
+                <thead className="sticky top-0 bg-muted/70 text-xs uppercase tracking-wide text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="sticky left-0 z-20 min-w-[160px] px-4 py-3 font-semibold lg:min-w-[230px]">Colaborador</th>
+                    {columns.map(([key, label]) => <th scope="col" key={key} className="whitespace-nowrap px-4 py-3 font-semibold">{label}</th>)}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70 bg-inherit [&>tr+tr>th]:border-t [&>tr+tr>th]:border-t-[color-mix(in_oklab,var(--color-border)_78%,white)]">
+                  {selectedEmployeeRows.map(({ id, employee, totals }) => (
+                    <tr key={id} className="group bg-inherit transition-colors hover:bg-muted/30">
+                      <th scope="row" className="sticky left-0 z-[1] max-w-[300px] bg-inherit px-4 py-[0.7rem] font-medium text-[color:color-mix(in_oklab,var(--dp-premium-ink)_94%,white)] group-hover:bg-[oklch(0.97_0.018_165)]">{employee!.full_name}</th>
+                      {columns.map(([key]) => <td key={key} className="whitespace-nowrap px-4 py-3.5 tabular-nums">{formatComparisonValue(key, totals[key])}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </Card>
       <p className="mt-4 text-xs text-muted-foreground">Os gráficos usam os mesmos valores carregados para a tabela. Interjornada permanece em coluna própria e não é incorporada às categorias de horas extras.</p>
     </main>
