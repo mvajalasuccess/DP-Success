@@ -1,3 +1,4 @@
+import { canReadFinancials } from "@/lib/access-roles";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDownWideNarrow, CalendarRange, ChevronRight, Coins, Landmark, Palmtree, UsersRound, Wallet } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -66,7 +67,7 @@ export function Passivos() {
       loadRows<Vacation>("vacation_periods", "id,employee_id,start_date,end_date,official_gozo_start_date,official_gozo_end_date,acquisition_start_date,acquisition_end_date,concession_start_date,concession_end_date,entitled_days,days_quantity,leave_type,termination_paid,notes"),
       loadRows<Company>("companies", "id,name"),
     ]).then(async ([staff, records, organizations]) => {
-      const compensation = role === "administrador" ? await fetchEmployeeCompensation() : [];
+      const compensation = canReadFinancials(role) ? await fetchEmployeeCompensation() : [];
       if (disposed) return;
       const salaries = compensationMap(compensation);
       setEmployees(staff.map(employee => ({ ...employee, salary: salaries.get(employee.id) ?? null })));

@@ -106,7 +106,7 @@ export async function fetchActiveEmployees() {
 }
 export async function fetchLaunches(filter: { employeeId?: string; start?: string; end?: string } = {}) {
   let cq = supabase.from("overtime_records").select("id,employee_id,reference_date,minutes,launch_type,launch_group_id,period_id,notes");
-  let dq = supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,launch_group_id,period_id,justification").eq("kind", "debito");
+  let dq = (supabase as any).from("bank_hours_read").select("id,employee_id,entry_date,minutes,launch_group_id,period_id,justification").eq("kind", "debito");
   if (filter.employeeId) { cq = cq.eq("employee_id", filter.employeeId); dq = dq.eq("employee_id", filter.employeeId); }
   if (filter.start) { cq = cq.gte("reference_date", filter.start); dq = dq.gte("entry_date", filter.start); }
   if (filter.end) { cq = cq.lte("reference_date", filter.end); dq = dq.lte("entry_date", filter.end); }
@@ -349,11 +349,11 @@ export async function balancesByEmployees(employeeIds: string[]): Promise<Record
   const [periodsResult, creditsResult, debitsResult, historicalResult, overridesResult, adjustmentsResult, paymentsResult, employeesResult] = await Promise.all([
     supabase.from("time_periods").select("*").order("start_date", { ascending: false }),
     fetchAllRows((from, to) => supabase.from("overtime_records").select("id,employee_id,reference_date,minutes,launch_type,launch_group_id,period_id,notes").in("employee_id", ids).order("id").range(from, to)),
-    fetchAllRows((from, to) => supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,launch_group_id,period_id,justification").eq("kind", "debito").in("employee_id", ids).order("id").range(from, to)),
+    fetchAllRows((from, to) => (supabase as any).from("bank_hours_read").select("id,employee_id,entry_date,minutes,launch_group_id,period_id,justification").eq("kind", "debito").in("employee_id", ids).order("id").range(from, to)),
     fetchAllRows((from, to) => supabase.from("historical_kpi_data").select("period_id,employee_id,registration,employee_name,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").in("employee_id", ids).order("id").range(from, to)),
     fetchAllRows((from, to) => (supabase as any).from("point_closing_overrides").select("period_id,employee_id,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").in("employee_id", ids).order("employee_id").order("period_id").range(from, to)),
-    fetchAllRows((from, to) => supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,adjustment_direction,justification,period_id").eq("kind", "ajuste").in("employee_id", ids).order("entry_date", { ascending: true }).order("id").range(from, to)),
-    fetchAllRows((from, to) => supabase.from("bank_hours").select("id,employee_id,entry_date,minutes,period_id,justification").eq("kind", "pagamento_he").in("employee_id", ids).order("entry_date", { ascending: true }).order("id").range(from, to)),
+    fetchAllRows((from, to) => (supabase as any).from("bank_hours_read").select("id,employee_id,entry_date,minutes,adjustment_direction,justification,period_id").eq("kind", "ajuste").in("employee_id", ids).order("entry_date", { ascending: true }).order("id").range(from, to)),
+    fetchAllRows((from, to) => (supabase as any).from("bank_hours_read").select("id,employee_id,entry_date,minutes,period_id,justification").eq("kind", "pagamento_he").in("employee_id", ids).order("entry_date", { ascending: true }).order("id").range(from, to)),
     supabase.from("employees").select("id,full_name").in("id", ids),
   ]);
   const overrideError = overridesResult.error;

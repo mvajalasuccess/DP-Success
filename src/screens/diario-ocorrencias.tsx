@@ -1,3 +1,4 @@
+import { canReadFinancials } from "@/lib/access-roles";
 // @ts-nocheck -- compact legacy code; strict index-signature checks disabled until refactor
 import {pjRecordCategory,pjDocKey} from "@/lib/pj-document-categories";
 import { EmployeeDossierExport } from "@/components/employee-dossier-export";
@@ -39,8 +40,10 @@ const emptyDoc = {employee_id:"",document_name:"",no_due_date:false,has_document
 export function DiarioOcorrencias() {
   const {role}=useAccountIdentity();
   const canManageEvents=role==="administrador";
-  const canCreateEvents=canManageEvents || role==="convidado";
-  const [tab,setTab]=useState<(typeof tabs)[number]["id"]>(()=>sessionStorage.getItem("dp-career-employee")?"career":"diario");
+  const canCreateEvents=canReadFinancials(role) || role==="convidado_junior";
+  const [selectedTab,setTab]=useState<(typeof tabs)[number]["id"]>(()=>sessionStorage.getItem("dp-career-employee")?"career":"diario");
+  const visibleTabs = canReadFinancials(role) ? tabs : tabs.filter(item=>item.id==="diario");
+  const tab = canReadFinancials(role) ? selectedTab : "diario";
   const [documentLink,setDocumentLink]=useState<"clt"|"pj">("clt");
   const [employees,setEmployees]=useState<Employee[]>([]);
   const [events,setEvents]=useState<LifeEvent[]>([]);
@@ -296,7 +299,7 @@ export function DiarioOcorrencias() {
       {(error||notice)&&<div className={"rounded-lg border p-3 text-sm "+(error?"border-destructive/30 text-destructive":"border-primary/30 text-primary")}>{error||notice}</div>}
       {tab !== "documentos" && <Card className="p-5"><div className="grid min-w-0 gap-x-6 gap-y-4 md:grid-cols-2 xl:grid-cols-4"><label className="grid min-w-0 gap-1.5 text-sm"><span className="text-muted-foreground">Empresa</span><CompanyFilter value={companyFilter} onChange={v=>{setCompanyFilter(v);setEmployeeFilter("todos");}}/></label><label className="grid min-w-0 gap-1.5 text-sm"><span className="text-muted-foreground">Situação do funcionário</span><select className="dp-filter-control dp-filter-select" value={statusFilter} onChange={e=>{setStatusFilter(e.target.value as "ativo"|"inativo"|"todos");setEmployeeFilter("todos");}}><option value="ativo">Ativos</option><option value="inativo">Inativos</option><option value="todos">Todos</option></select></label><label className="grid min-w-0 gap-1.5 text-sm"><span className="text-muted-foreground">Funcionário</span><select className="dp-filter-control dp-filter-select" value={employeeFilter} onChange={e=>setEmployeeFilter(e.target.value)}><option value="todos">Todos os funcionários</option>{visibleEmployees.map(e=><option key={e.id} value={e.id}>{e.full_name}</option>)}</select></label><label className="grid min-w-0 gap-1.5 text-sm"><span className="text-muted-foreground">Competência (21 a 20)</span><select className="dp-filter-control dp-filter-select" value={periodFilter} onChange={e=>setPeriodFilter(e.target.value)}><option value="todos">Todas as competências</option>{periods.map(p=><option key={p.id} value={p.id}>{dateLabel(p.start_date)} a {dateLabel(p.end_date)}</option>)}</select></label></div></Card>}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4"><Card className="p-4"><p className="text-sm text-muted-foreground">Pontos positivos</p><p className="mt-1 text-2xl font-semibold text-emerald-600">{scoreTotals.positive}</p></Card><Card className="p-4"><p className="text-sm text-muted-foreground">Pontos negativos</p><p className="mt-1 text-2xl font-semibold text-rose-600">{scoreTotals.negative}</p></Card><Card className="p-4"><p className="text-sm text-muted-foreground">Saldo de pontos</p><p className="mt-1 text-2xl font-semibold">{scoreTotals.positive-scoreTotals.negative}</p></Card><Card className="p-4"><p className="text-sm text-muted-foreground">Destaques com estrela</p><p className="mt-1 flex items-center gap-2 text-2xl font-semibold"><Star className="h-5 w-5 fill-amber-400 text-amber-500"/>{scoreTotals.stars}</p></Card></div>
-      <div className="grid grid-cols-2 gap-2 border-b pb-3 sm:flex sm:flex-wrap">{tabs.map(t=>{const Icon=t.icon;return <button key={t.id} type="button" aria-pressed={tab===t.id} onClick={()=>setTab(t.id)} className={"inline-flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-xs sm:px-3 sm:text-sm "+(tab===t.id?"bg-primary text-primary-foreground":"border hover:bg-muted")}><Icon className="h-4 w-4 shrink-0"/>{t.label}</button>})}</div>
+      <div className="grid grid-cols-2 gap-2 border-b pb-3 sm:flex sm:flex-wrap">{visibleTabs.map(t=>{const Icon=t.icon;return <button key={t.id} type="button" aria-pressed={tab===t.id} onClick={()=>setTab(t.id)} className={"inline-flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-xs sm:px-3 sm:text-sm "+(tab===t.id?"bg-primary text-primary-foreground":"border hover:bg-muted")}><Icon className="h-4 w-4 shrink-0"/>{t.label}</button>})}</div>
       {loading&&<p className="text-sm text-muted-foreground">Carregando dados...</p>}
       {tab==="career"&&<CareerHistory initialEmployee={sessionStorage.getItem("dp-career-employee")||""}/>}
       {tab === "diario" && (

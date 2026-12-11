@@ -1,3 +1,4 @@
+import { canReadFinancials } from "@/lib/access-roles";
 import {useEffect,useMemo,useState} from "react";
 import {Card} from "@/components/ui/card";
 import {supabase} from "@/integrations/supabase/client";
@@ -44,7 +45,7 @@ export function CareerHistory({initialEmployee=""}:{initialEmployee?:string}){
   const all:any[]=[];
   for(let offset=0;;offset+=500){const {data,error}=await db.from(table).select(columns).order("id").range(offset,offset+499);if(error)throw new Error(error.message);all.push(...(data??[]));if(!data||data.length<500)return all;}
  }
- async function load(){setError("");try{const [p,c,po,d,m,compensation]=await Promise.all([readAll("employees","id,full_name,company_id,status,hire_date,position_id,department_id"),readAll("companies","id,name"),readAll("positions","id,name"),readAll("departments","id,name"),readAll("employee_career_history"),role==="administrador"?fetchEmployeeCompensation():Promise.resolve([])]);const salaries=compensationMap(compensation);setPeople(p.map(person=>({...person,salary:salaries.get(person.id)??null})).sort((a,b)=>a.full_name.localeCompare(b.full_name,"pt-BR")));setCompanies(c);setPositions(po);setDepartments(d);setRows(m);}catch(e){setError(e instanceof Error?e.message:String(e));}}
+ async function load(){setError("");try{const [p,c,po,d,m,compensation]=await Promise.all([readAll("employees","id,full_name,company_id,status,hire_date,position_id,department_id"),readAll("companies","id,name"),readAll("positions","id,name"),readAll("departments","id,name"),readAll("employee_career_history"),canReadFinancials(role)?fetchEmployeeCompensation():Promise.resolve([])]);const salaries=compensationMap(compensation);setPeople(p.map(person=>({...person,salary:salaries.get(person.id)??null})).sort((a,b)=>a.full_name.localeCompare(b.full_name,"pt-BR")));setCompanies(c);setPositions(po);setDepartments(d);setRows(m);}catch(e){setError(e instanceof Error?e.message:String(e));}}
  useEffect(()=>{void load();},[role]);
  const filtered=people.filter(p=>(!company||p.company_id===company)&&(status==="all"||p.status===status));
  const visible=rows.filter(r=>filtered.some(p=>p.id===r.employee_id)&&(!person||r.employee_id===person)).sort((a,b)=>b.effective_date.localeCompare(a.effective_date)||b.created_at.localeCompare(a.created_at));

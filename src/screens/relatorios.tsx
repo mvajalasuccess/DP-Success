@@ -1,3 +1,4 @@
+import { canReadFinancials } from "@/lib/access-roles";
 import { ArrowLeft, Download, FileBarChart } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { useEffect, useState } from "react";
@@ -925,7 +926,7 @@ export function Relatorios() {
 
       if (kind === "horas_pagar") {
         if (!competence) throw new Error("Para Horas a Pagar, selecione uma competência específica; o saldo acumulado não deve ser somado entre períodos.");
-        if (role !== "administrador") throw new Error("O relatório Horas a Pagar contém dados salariais e está disponível somente para administradores.");
+        if (!canReadFinancials(role)) throw new Error("O relatório Horas a Pagar está disponível para Administradores e Sócios.");
 
         const [{ data: employeeRows, error: employeeError }, compensation] = await Promise.all([
           db.from("employees")

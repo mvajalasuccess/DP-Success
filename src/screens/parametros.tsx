@@ -1,3 +1,4 @@
+import { accessRoleLabel, DIARY_SCREEN, isManagerScreen, MANAGER_SCREENS } from "@/lib/access-roles";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, CalendarDays, Copy, Link2, Pencil, Save, Shield, Trash2, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -10,11 +11,24 @@ import { supabase } from "@/integrations/supabase/client";
 import { ScreenBrand } from "@/components/screen-brand";
 type Setting = { id:string; setting_group:string; setting_key:string; setting_value:string; label:string; description:string|null };
 type Holiday = { id:string; holiday_date:string; name:string; scope:string; is_demo:boolean };
-const ACCESS_OPTIONS = [["dashboard","Dashboard"],["kpis","KPIs"],["comparativos","Comparativos"],["relatorios","Relatórios"],["fechamento-ponto","Fechamento de Ponto"],["lancamentos","Lançamentos"],["banco-horas","Banco de Horas"],["importar-cartao-ponto","Importar cartão"],["ocorrencias","Faltas e Folgas"],["atestados","Declarações e Atestados"],["ponto-avulso","Ponto Avulso"],["pagamentos","Pagamentos"],["funcionarios","Funcionários CLT e PJ"],["ferias","Férias"],["diario-ocorrencias","Diário de Ocorrências"],["passivos","Passivos"],["empresas","Empresas"],["cargos","Cargos"],["departamentos","Departamentos"],["jornadas-escalas","Jornadas"],["planejamento-mensal","Planejamento Mensal"],["tarefas","Tarefas"]] as const;
-const ALL_SCREENS = ACCESS_OPTIONS.map(([key])=>key);
-function ScreenChoices({value,onChange}:{value:string[];onChange:(value:string[])=>void}){
- return <div className="w-full space-y-3 rounded-lg border p-4"><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={ALL_SCREENS.every(k=>value.includes(k))} onChange={e=>onChange(e.target.checked?[...ALL_SCREENS]:[])}/>Selecionar todas</label><div className="grid gap-3 sm:grid-cols-2">{ACCESS_OPTIONS.map(([key,label])=><label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value.includes(key)} onChange={e=>onChange(e.target.checked?[...value,key]:value.filter(k=>k!==key))}/>{label}</label>)}</div></div>
+const OPTIONAL_MANAGER_SCREENS = MANAGER_SCREENS.filter(([key]) => key !== DIARY_SCREEN);
+
+function ScreenChoices({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
+  return <div className="w-full space-y-3 rounded-lg border p-4">
+    <label className="flex items-center gap-2 text-sm font-semibold">
+      <input type="checkbox" checked={OPTIONAL_MANAGER_SCREENS.every(([key]) => value.includes(key))}
+        onChange={e => onChange(e.target.checked ? MANAGER_SCREENS.map(([key]) => key) : [DIARY_SCREEN])} />
+      Selecionar todas as telas de Gestor
+    </label>
+    <div className="grid gap-3 sm:grid-cols-2">
+      {MANAGER_SCREENS.map(([key, label]) => <label key={key} className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={key === DIARY_SCREEN || value.includes(key)} disabled={key === DIARY_SCREEN}
+          onChange={e => onChange(e.target.checked ? [...value, key] : value.filter(screen => screen !== key))} />{label}
+      </label>)}
+    </div>
+  </div>;
 }
+
 type AccountProfile = {
   id: string;
   email: string | null;
@@ -26,7 +40,6 @@ type AccountProfile = {
   allowed_screens?: string[];
 };
 type AccountRole = "administrador" | "master" | "junior";
-const accountRoleLabel = (role: AccountRole) => role === "administrador" ? "Administrador" : role === "master" ? "Convidado Master" : "Convidado Junior";
 type AccountAction = { id: string } & (
   { kind: "delete" } |
   { kind: "role"; role: AccountRole } |
@@ -100,15 +113,15 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
   const accountActionDescription = accountAction?.kind === "delete"
     ? `A conta de ${actionTargetLabel} será excluída definitivamente. Esta ação não pode ser desfeita.`
     : accountAction?.kind === "role"
-      ? `Confirma a alteração do perfil de ${actionTargetLabel} para ${accountRoleLabel(accountAction.role)}?`
+      ? `Confirma a alteração do perfil de ${actionTargetLabel} para ${accessRoleLabel(accountAction.role)}?`
       : `Confirma que deseja ${accountAction?.active ? "ativar" : "desativar"} o acesso de ${actionTargetLabel}?`;
   const [editing,setEditing]=useState<{id:string;name:string}|null>(null);
   const [invites,setInvites]=useState<Invite[]>([]),[inviteRole,setInviteRole]=useState<"master"|"junior"|"administrador">("junior"),[inviteOpen,setInviteOpen]=useState(false);
-  const [inviteScreens,setInviteScreens]=useState<string[]>([]);
-  const [scope,setScope]=useState<{id:string;tier:"master"|"junior";screens:string[]}|null>(null);
+  const [inviteScreens,setInviteScreens]=useState<string[]>([DIARY_SCREEN]);
+  const [scope,setScope]=useState<{id:string;screens:string[]}|null>(null);
   async function saveScope(){
     if(!scope||!isAdmin)return;
-    const {error}=await (supabase as any).rpc("save_guest_access",{_id:scope.id,_tier:scope.tier,_screens:scope.screens});
+    const {error}=await (supabase as any).rpc("save_guest_access",{_id:scope.id,_tier:"junior",_screens:[...new Set([DIARY_SCREEN, ...scope.screens.filter(isManagerScreen)])]});
     if(error){setError(error.message);return;}
     setScope(null);setSaved("Permissões atualizadas.");void load();
   }
@@ -252,8 +265,8 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
         <div data-role-sensitive className="grid gap-x-6 gap-y-4 p-5 sm:grid-cols-2 xl:grid-cols-[minmax(0,180px)_minmax(0,1fr)_minmax(0,180px)_auto]"><input type="date" value={holidayForm.date} onChange={e=>setHolidayForm({...holidayForm,date:e.target.value})} className="rounded-lg border px-3 py-2 text-sm"/><input placeholder="Nome do feriado" value={holidayForm.name} onChange={e=>setHolidayForm({...holidayForm,name:e.target.value})} className="rounded-lg border px-3 py-2 text-sm"/><select value={holidayForm.scope} onChange={e=>setHolidayForm({...holidayForm,scope:e.target.value})} className="rounded-lg border px-3 py-2 text-sm"><option value="nacional">Nacional</option><option value="estadual">Estadual</option><option value="municipal">Municipal</option></select><button data-role-sensitive onClick={()=>void addHoliday()} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Adicionar</button></div>
         <div className="divide-y">{visibleHolidays.length===0?<p className="p-6 text-center text-sm text-muted-foreground">Nenhum feriado cadastrado para {holidayYear}.</p>:visibleHolidays.map(h=><div key={h.id} className="flex items-center justify-between p-4"><div><b className="text-sm">{h.name}</b><p className="text-xs text-muted-foreground">{brDate(h.holiday_date)} · {h.scope}</p></div><button data-role-sensitive onClick={()=>void deleteHoliday(h.id)} className="rounded-lg p-2 text-destructive hover:bg-destructive/10" title="Excluir"><Trash2 className="h-4 w-4"/></button></div>)}</div>
       </Card>
-      {!readOnly && <Card className="overflow-hidden"><div className="border-b p-5 flex items-center gap-3"><Shield className="h-5 w-5 text-primary"/><div><h2 className="font-bold">Usuários e permissões</h2><p className="text-xs text-muted-foreground">Administrador tem acesso total. Personalize as telas de Convidado Master e Junior.</p></div></div>
-        {!isAdmin && <div className="m-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">Seu perfil é Convidado. Convidados podem consultar o sistema e criar ocorrências no Diário de Ocorrências.</div>}
+      {!readOnly && <Card className="overflow-hidden"><div className="border-b p-5 flex items-center gap-3"><Shield className="h-5 w-5 text-primary"/><div><h2 className="font-bold">Usuários e permissões</h2><p className="text-xs text-muted-foreground">Sócios consultam todos os módulos. Personalize as telas de consulta dos Gestores.</p></div></div>
+        {!isAdmin && <div className="m-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">A gestão de contas e convites é reservada ao Administrador.</div>}
         {isAdmin && profiles.some(profile => profile.is_protected_account === undefined) && (
           <p role="status" className="border-b px-5 py-3 text-sm text-muted-foreground">
             As alterações de usuários ficam indisponíveis até a atualização da proteção de contas no banco.
@@ -269,7 +282,7 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
             {canRename && editing && editing.id===p.id ? <div className="flex flex-wrap items-center gap-2"><input aria-label="Nome completo" autoFocus value={editing.name} onChange={e=>setEditing({id:p.id,name:e.target.value})} onKeyDown={e=>{if(e.key==="Enter")void saveName();}} className="rounded-lg border px-3 py-2 text-sm"/><button data-role-sensitive onClick={()=>void saveName()} className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground"><Save className="mr-1 inline h-4 w-4"/>Salvar</button><button onClick={()=>setEditing(null)} className="rounded-lg border px-3 py-2 text-sm">Cancelar</button><p className="w-full text-xs text-muted-foreground">{p.email}</p></div>
             : <div className="flex items-start gap-2"><div><p className="text-sm font-medium">{p.full_name||"Usuário"}</p><p className="text-xs text-muted-foreground">{p.email}</p>{p.is_protected_account && <span className="mt-1 inline-block rounded-full bg-muted px-2 py-0.5 text-xs font-medium">Conta principal protegida</span>}</div>{canRename && <button data-role-sensitive onClick={()=>setEditing({id:p.id,name:p.full_name??""})} className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted" title="Editar nome" aria-label={`Editar nome de ${p.email}`}><Pencil className="h-4 w-4"/></button>}</div>}
             <div className="flex items-center gap-2">
-              <select data-role-sensitive aria-label="Tipo de acesso" disabled={!canChangeAccess} value={viewOnly ? (p.guest_tier === "master" ? "master" : "junior") : "administrador"} onChange={e=>setAccountAction({id:p.id,kind:"role",role:e.target.value as AccountRole})} className="rounded-lg border px-3 py-2 text-sm"><option value="administrador">Administrador</option><option value="master">Convidado Master</option><option value="junior">Convidado Junior</option></select>{canChangeAccess && viewOnly && <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={()=>setScope({id:p.id,tier:p.guest_tier??"junior",screens:p.allowed_screens??[]})}>Personalizar acessos</button>}
+              <select data-role-sensitive aria-label="Tipo de acesso" disabled={!canChangeAccess} value={viewOnly ? (p.guest_tier === "master" ? "master" : "junior") : "administrador"} onChange={e=>setAccountAction({id:p.id,kind:"role",role:e.target.value as AccountRole})} className="rounded-lg border px-3 py-2 text-sm"><option value="administrador">Administrador</option><option value="master">Sócio</option><option value="junior">Gestor</option></select>{canChangeAccess && viewOnly && p.guest_tier !== "master" && <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={()=>setScope({id:p.id,screens:(p.allowed_screens??[]).filter(isManagerScreen)})}>Personalizar acessos</button>}
               <label className="flex items-center gap-2 text-sm"><input data-role-sensitive disabled={!canChangeAccess} type="checkbox" checked={p.active!==false} onChange={e=>setAccountAction({id:p.id,kind:"active",active:e.target.checked})}/>Ativo</label>
               {canChangeAccess && <button type="button" data-role-sensitive onClick={()=>setAccountAction({id:p.id,kind:"delete"})} className="rounded-lg p-2 text-destructive hover:bg-destructive/10" title="Excluir usuário"><Trash2 className="h-4 w-4"/></button>}
             </div>
@@ -277,16 +290,16 @@ export function Parametros({ readOnly = false }: { readOnly?: boolean }){
           <div className="mt-4 rounded-lg border bg-muted/20 p-4">
             <div className="flex items-center justify-between gap-4">
               <span className="text-sm font-medium">Acesso aos módulos</span>
-              <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-medium text-primary">{viewOnly ? "Somente visualização" : "Acesso total · visualizar e editar"}</span>
+              <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-medium text-primary">{viewOnly ? (p.guest_tier === "master" ? "Consulta completa" : "Consulta limitada") : "Acesso total · visualizar e editar"}</span>
             </div>
-            <p className="mt-2 text-xs text-muted-foreground">{viewOnly ? "Este usuário pode consultar as informações, mas não pode criar, editar ou excluir registros." : "Este usuário pode visualizar, criar, editar e excluir os registros do sistema."}</p>
+            <p className="mt-2 text-xs text-muted-foreground">{viewOnly ? "Pode criar ocorrências informativas no Diário. Alterações e exclusões são reservadas ao Administrador." : "Este usuário pode visualizar, criar, editar e excluir os registros do sistema."}</p>
           </div>
         </div>; })}</div>
       </Card>}
-      {scope&&isAdmin&&<Card className="space-y-4 p-5"><h2 className="font-bold">Personalizar acessos — {profiles.find(p=>p.id===scope.id)?.full_name}</h2><p className="text-sm text-muted-foreground">{accountRoleLabel(scope.tier)} · Selecione as telas autorizadas para este usuário.</p><ScreenChoices value={scope.screens} onChange={screens=>setScope({...scope,screens})}/><div className="flex gap-2"><button className="rounded-lg border px-4 py-2" onClick={()=>setScope(null)}>Cancelar</button><button className="rounded-lg bg-primary px-4 py-2 text-primary-foreground" onClick={()=>void saveScope()}>Salvar permissões</button></div></Card>}
+      {scope&&isAdmin&&<Card className="space-y-4 p-5"><h2 className="font-bold">Personalizar acessos — {profiles.find(p=>p.id===scope.id)?.full_name}</h2><p className="text-sm text-muted-foreground">Gestor · Selecione as telas de consulta. O Diário de Ocorrências faz parte do perfil.</p><ScreenChoices value={scope.screens} onChange={screens=>setScope({...scope,screens})}/><div className="flex gap-2"><button className="rounded-lg border px-4 py-2" onClick={()=>setScope(null)}>Cancelar</button><button className="rounded-lg bg-primary px-4 py-2 text-primary-foreground" onClick={()=>void saveScope()}>Salvar permissões</button></div></Card>}
       {isAdmin && <Card className="overflow-hidden"><div className="flex flex-wrap items-center justify-between gap-3 border-b p-5"><div className="flex items-center gap-3"><Link2 className="h-5 w-5 text-primary"/><div><h2 className="font-bold">Links de convite</h2><p className="text-xs text-muted-foreground">Cada link vale para um único cadastro, por 7 dias, com o tipo de acesso definido aqui.</p></div></div><button data-role-sensitive onClick={()=>setInviteOpen(true)} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Gerar link de convite</button></div>
-        {inviteOpen && <div className="flex flex-wrap items-end gap-4 border-b bg-muted/20 p-5"><label className="grid gap-1 text-sm font-medium">Tipo de acesso<select aria-label="Tipo de acesso do convite" value={inviteRole} onChange={e=>{const tier=e.target.value as "master"|"junior"|"administrador";setInviteRole(tier);setInviteScreens(tier==="master"?[...ALL_SCREENS]:[])}} className="rounded-lg border bg-background px-3 py-2 text-sm"><option value="junior">Convidado Junior</option><option value="master">Convidado Master</option><option value="administrador">Administrador</option></select></label>{inviteRole!=="administrador"&&<ScreenChoices value={inviteScreens} onChange={setInviteScreens}/>}<button data-role-sensitive onClick={()=>void generateInvite()} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Gerar e copiar link</button><button onClick={()=>setInviteOpen(false)} className="rounded-lg border px-4 py-2 text-sm">Cancelar</button></div>}
-        <div className="divide-y">{invites.length===0 ? <p className="p-6 text-center text-sm text-muted-foreground">Nenhum convite gerado.</p> : invites.map(i=>{ const st=inviteStatus(i); return <div key={i.id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div><p className="text-sm font-medium">{i.role==="administrador"?"Administrador":i.guest_tier==="master"?"Convidado Master":"Convidado Junior"} <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${st==="Pendente"?"bg-primary/10 text-primary":"bg-muted text-muted-foreground"}`}>{st}</span></p><p className="text-xs text-muted-foreground">Gerado em {brDateTime(i.created_at)} · {st==="Utilizado"?`usado por ${i.used_email??"—"} em ${brDateTime(i.used_at!)}`:`válido até ${brDateTime(i.expires_at)}`}</p></div>{st==="Pendente" && <div className="flex gap-2"><button onClick={()=>void copyInvite(i.token)} className="rounded-lg border px-3 py-2 text-sm"><Copy className="mr-1 inline h-4 w-4"/>Copiar link</button><button data-role-sensitive onClick={()=>void cancelInvite(i.id)} className="rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10"><X className="mr-1 inline h-4 w-4"/>Cancelar</button></div>}
+        {inviteOpen && <div className="flex flex-wrap items-end gap-4 border-b bg-muted/20 p-5"><label className="grid gap-1 text-sm font-medium">Tipo de acesso<select aria-label="Tipo de acesso do convite" value={inviteRole} onChange={e=>{const tier=e.target.value as "master"|"junior"|"administrador";setInviteRole(tier);setInviteScreens(tier==="junior"?[DIARY_SCREEN]:[])}} className="rounded-lg border bg-background px-3 py-2 text-sm"><option value="junior">Gestor</option><option value="master">Sócio</option><option value="administrador">Administrador</option></select></label>{inviteRole==="junior"&&<ScreenChoices value={inviteScreens} onChange={setInviteScreens}/>}<button data-role-sensitive onClick={()=>void generateInvite()} className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Gerar e copiar link</button><button onClick={()=>setInviteOpen(false)} className="rounded-lg border px-4 py-2 text-sm">Cancelar</button></div>}
+        <div className="divide-y">{invites.length===0 ? <p className="p-6 text-center text-sm text-muted-foreground">Nenhum convite gerado.</p> : invites.map(i=>{ const st=inviteStatus(i); return <div key={i.id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div><p className="text-sm font-medium">{i.role==="administrador"?"Administrador":i.guest_tier==="master"?"Sócio":"Gestor"} <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${st==="Pendente"?"bg-primary/10 text-primary":"bg-muted text-muted-foreground"}`}>{st}</span></p><p className="text-xs text-muted-foreground">Gerado em {brDateTime(i.created_at)} · {st==="Utilizado"?`usado por ${i.used_email??"—"} em ${brDateTime(i.used_at!)}`:`válido até ${brDateTime(i.expires_at)}`}</p></div>{st==="Pendente" && <div className="flex gap-2"><button onClick={()=>void copyInvite(i.token)} className="rounded-lg border px-3 py-2 text-sm"><Copy className="mr-1 inline h-4 w-4"/>Copiar link</button><button data-role-sensitive onClick={()=>void cancelInvite(i.id)} className="rounded-lg px-3 py-2 text-sm text-destructive hover:bg-destructive/10"><X className="mr-1 inline h-4 w-4"/>Cancelar</button></div>}
           {st === "Cancelado" && !i.used_at && (
             <button
               type="button"

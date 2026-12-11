@@ -1,3 +1,4 @@
+import { accessRoleLabel, canReadFinancials, isManagerScreen } from "@/lib/access-roles";
 import * as MobileMenu from "@radix-ui/react-dialog";
 import { createFileRoute, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
@@ -83,7 +84,8 @@ function Dashboard() {
   const [accessRole, setAccessRole] = useState<string | null | undefined>(undefined);
   const [allowedScreens,setAllowedScreens]=useState<string[]>([]);
   const isConsulta = accessRole !== "administrador";
-  const canView=(key:ScreenKey)=>accessRole==="administrador" || (accessRole==="convidado" && allowedScreens.includes(key) && key!=="parametros" && key!=="auditoria");
+  const canView = (key: ScreenKey) => canReadFinancials(accessRole) ||
+    (accessRole === "convidado_junior" && isManagerScreen(key) && allowedScreens.includes(key));
 
   useEffect(() => {
     let active = true;
@@ -97,14 +99,14 @@ function Dashboard() {
       const userId = sessionData.session.user.id;
       const [{ data, error }, profile] = await Promise.all([
         supabase.from("user_roles").select("role").eq("user_id", userId),
-        (supabase as any).from("profiles").select("active,allowed_screens").eq("id", userId).maybeSingle(),
+        (supabase as any).from("profiles").select("active,guest_tier,allowed_screens").eq("id", userId).maybeSingle(),
       ]);
       if (error || profile.error || !profile.data?.active) {
         if (current()) { setAccessRole(null); setAllowedScreens([]); }
         return;
       }
       const roles = (data ?? []).map((item) => item.role);
-      if (current()) { setAllowedScreens(Array.isArray(profile.data.allowed_screens)?profile.data.allowed_screens:[]); setAccessRole(roles.includes("administrador") ? "administrador" : roles.includes("convidado") ? "convidado" : null); }
+      if (current()) { setAllowedScreens(Array.isArray(profile.data.allowed_screens)?profile.data.allowed_screens:[]); setAccessRole(roles.includes("administrador") ? "administrador" : roles.includes("convidado") ? (profile.data.guest_tier === "master" ? "convidado_master" : "convidado_junior") : null); }
       } catch { if (current()) { setAccessRole(null); setAllowedScreens([]); } }
     };
     void loadRole();
@@ -290,7 +292,10 @@ function AppShell({
       ["Férias", "ferias"], ["Diário de Ocorrências", "diario-ocorrencias"], ["Passivos", "passivos"],
     ] },
   ];
-  if (!isConsulta) sidebarGroups.push({id:"admin",label:"Administração",Icon:Settings,open:adminOpen,setOpen:setAdminOpen,items:[["Auditoria do Sistema","auditoria"],["Usuários e permissões / convites","parametros"]]});
+  if (canView("auditoria") || canView("parametros")) sidebarGroups.push({
+    id:"admin", label:"Administração", Icon:Settings, open:adminOpen, setOpen:setAdminOpen,
+    items:[["Auditoria do Sistema","auditoria"],[isConsulta ? "Configurações e feriados" : "Usuários e permissões / convites","parametros"]],
+  });
   const groups = sidebarGroups.map(group => ({
     ...group,
     items: group.items.filter(([,key])=>canView(key)).map(([label, key]) => [label, key, getScreenIcon(label)] as const),
@@ -442,7 +447,7 @@ function AppShell({
 
 function SidebarProfile({ collapsed, onNavigate, canOpenSettings }: { collapsed: boolean; canOpenSettings: boolean; onNavigate: (screen: ScreenKey) => void }) {
   const { name, role: profileRole } = useAccountIdentity();
-  const role = profileRole === "administrador" ? "Administrador" : profileRole === "convidado_master" ? "Convidado Master" : profileRole ? "Convidado Junior" : "Usuário";
+  const role = accessRoleLabel(profileRole);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -644,7 +649,7 @@ function DashboardHome({ canManageDivergences }: { canManageDivergences: boolean
             fetchAllRows((from, to) => db.from("occurrences").select("employee_id,quantity,unit,occurrence_type_id,occurrence_date,end_date,period_id,occurrence_types(code)").eq("period_id", competence.id).order("id").range(from, to)),
             fetchAttendanceCertificates(competence.start_date, competence.end_date),
             fetchAllRows((from, to) => db.from("time_records").select("employee_id,period_id,expected_minutes,worked_minutes").eq("period_id", competence.id).order("id").range(from, to)),
-            fetchAllRows((from, to) => db.from("bank_hours").select("employee_id,period_id,minutes,kind,adjustment_direction").or(`period_id.eq.${competence.id},and(period_id.is.null,entry_date.gte.${competence.start_date},entry_date.lte.${competence.end_date})`).eq("kind", "debito").order("id").range(from, to)),
+            fetchAllRows((from, to) => db.from("bank_hours_read").select("employee_id,period_id,minutes,kind,adjustment_direction").or(`period_id.eq.${competence.id},and(period_id.is.null,entry_date.gte.${competence.start_date},entry_date.lte.${competence.end_date})`).eq("kind", "debito").order("id").range(from, to)),
             db.from("work_schedules").select("id,weekly_minutes"),
             fetchAllRows((from, to) => db.from("point_closing_overrides").select("employee_id,period_id,expected_minutes,worked_minutes,absence_quantity,certificate_minutes,declaration_minutes,allowance_minutes,debit_minutes,he_60_minutes,he_60_night_minutes,he_100_minutes,he_20_minutes,interjornada_minutes").eq("period_id", competence.id).order("employee_id").order("period_id").range(from, to)),
             db.from("holidays").select("holiday_date").eq("is_demo", false),

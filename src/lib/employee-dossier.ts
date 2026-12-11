@@ -33,9 +33,9 @@ function recordedPaymentAmount(note: string, label: string): number | null {
 
 export async function buildDossier(employeeId:string,sections:Section[],range?:{start:string;end:string},includeCid=false){
  const allowed=new Set(sections);const inRange=(d:unknown)=>!range||typeof d==="string"&&d.slice(0,10)>=range.start&&d.slice(0,10)<=range.end;
- const {data:employee,error}=await db.from("employees").select("id,full_name,status,hire_date,termination_date,birth_date,gender,pension_amount,companies(name),positions(name),departments(name),work_schedules(name)").eq("id",employeeId).single();if(error||!employee)throw new Error(error?.message||"Funcionário não encontrado.");
- const compensation=await fetchEmployeeCompensation(employeeId);
- const e={...employee,salary:compensation[0]?.salary??null};
+ const {data:employee,error}=await db.from("employees").select("id,full_name,status,hire_date,termination_date,birth_date,gender,companies(name),positions(name),departments(name),work_schedules(name)").eq("id",employeeId).single();if(error||!employee)throw new Error(error?.message||"Funcionário não encontrado.");
+ const compensation=await fetchEmployeeCompensation(employeeId,true);
+ const e={...employee,salary:compensation[0]?.salary??null,pension_amount:compensation[0]?.pension_amount??0};
  const needs=(...s:Section[])=>s.some(v=>allowed.has(v));
  const [events0,docs0,rules,catalog,assets0,career0,positions,departments]=await Promise.all([
   needs("events","summary","timeline")?all("employee_life_events","*",employeeId):[],

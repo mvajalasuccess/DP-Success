@@ -213,7 +213,7 @@ export function Comparativos() {
       const overtimeQuery = (from: number, to: number) => db.from("overtime_records")
         .select("id,employee_id,minutes,launch_type,period_id,reference_date,launch_group_id,notes")
         .in("employee_id", employeeIds).or(periodFilter("reference_date")).order("id").range(from, to);
-      const debitQuery = (from: number, to: number) => db.from("bank_hours")
+      const debitQuery = (from: number, to: number) => db.from("bank_hours_read")
         .select("id,employee_id,minutes,kind,period_id,entry_date")
         .in("employee_id", employeeIds).or(periodFilter("entry_date")).eq("kind", "debito").order("id").range(from, to);
       const absenceQuery = (from: number, to: number) => db.from("occurrences")

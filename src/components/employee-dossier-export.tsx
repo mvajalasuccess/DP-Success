@@ -1,3 +1,4 @@
+import { canReadFinancials } from "@/lib/access-roles";
 import {useEffect,useState} from "react";
 import {FileDown,X} from "lucide-react";
 import {supabase} from "@/integrations/supabase/client";
@@ -8,7 +9,7 @@ type Person={id:string;full_name:string;company_id:string|null;status:string;hir
 type Company={id:string;name:string};
 export function EmployeeDossierExport(){
  const {role}=useAccountIdentity();
- const permitted=role==="administrador";
+ const permitted=canReadFinancials(role);
  const [open,setOpen]=useState(false);
  const [loading,setLoading]=useState(false);
  const [busy,setBusy]=useState(false);

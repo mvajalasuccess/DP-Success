@@ -1,3 +1,4 @@
+import { canReadFinancials } from "@/lib/access-roles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BadgeCheck, CalendarDays, ChevronLeft, ChevronRight, CircleDollarSign, Clock3, RotateCcw, ShieldCheck, WalletCards } from "lucide-react";
 import { toast } from "sonner";
@@ -91,7 +92,7 @@ export function Payments() {
       if (periodResult.error) throw new Error(periodResult.error.message);
       if (employeeResult.error) throw new Error(employeeResult.error.message);
       const nextPeriods = (periodResult.data ?? []) as Period[];
-      const compensation = role === "administrador" ? await fetchEmployeeCompensation() : [];
+      const compensation = canReadFinancials(role) ? await fetchEmployeeCompensation() : [];
       const salaries = compensationMap(compensation);
       const nextEmployees = (employeeResult.data ?? []).map((employee: any) => ({
         ...employee,

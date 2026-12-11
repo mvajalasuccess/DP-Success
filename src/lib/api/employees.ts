@@ -7,7 +7,7 @@ function unwrap<T>(result: { data: T | null; error: { message: string } | null }
   return result.data as T;
 }
 
-export type EmployeeWithRelations = Employee & {
+export type EmployeeWithRelations = Omit<Employee, "salary" | "pension_amount"> & {
   departments: { name: string } | null;
   positions: { name: string } | null;
   work_schedules: Pick<
@@ -20,7 +20,7 @@ export type EmployeeWithRelations = Employee & {
 const SELECT_WITH_RELATIONS = `
   id, registration, full_name, cpf, birth_date, email, phone, hire_date,
   termination_date, position_id, department_id, manager_id, work_schedule_id,
-  status, notes, is_demo, created_at, updated_at, company_id, gender, pension_amount,
+  status, notes, is_demo, created_at, updated_at, company_id, gender,
   departments:department_id (name),
   positions:position_id (name),
   work_schedules:work_schedule_id (name, daily_minutes, weekly_minutes, entry_time, break_start, break_end, exit_time, schedule_type),

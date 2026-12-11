@@ -3,6 +3,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { monthRange } from "@/lib/format";
 import type { BankHoursEntry, OvertimeRecord, TableInsert } from "./db";
 
+const OVERTIME_COLUMNS = "id,employee_id,created_at,is_demo,launch_group_id,launch_type,minutes,notes,period_id,rate_percent,reference_date,time_record_id,updated_at";
+
 function unwrap<T>(result: { data: T | null; error: { message: string } | null }): T {
   if (result.error) throw new Error(result.error.message);
   return result.data as T;
@@ -30,7 +32,7 @@ export const overtimeQuery = (params: {
       const { start, end } = monthRange(params.year, params.month);
       let query = supabase
         .from("overtime_records")
-        .select("*, employees:employee_id (full_name, registration, department_id, position_id)")
+        .select(`${OVERTIME_COLUMNS}, employees:employee_id (full_name, registration, department_id, position_id)`)
         .gte("reference_date", start)
         .lte("reference_date", end)
         .order("reference_date", { ascending: false });
@@ -71,7 +73,7 @@ export async function deleteBankHoursEntry(id: string) {
 }
 
 export async function createOvertimeRecord(input: TableInsert<"overtime_records">) {
-  return unwrap(await supabase.from("overtime_records").insert(input).select().single());
+  return unwrap(await supabase.from("overtime_records").insert(input).select(OVERTIME_COLUMNS).single());
 }
 
 export async function deleteOvertimeRecord(id: string) {

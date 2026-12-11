@@ -1,3 +1,4 @@
+import { canReadFinancials } from "@/lib/access-roles";
 import { ArrowLeft, Users, Clock3, CalendarX2, Percent, UserMinus, Info, WalletCards, FileText, TrendingUp, AlertTriangle } from "lucide-react";
 import { ChartEmployeesDialog, useChartEmployees, type ChartEmployee } from "@/components/chart-employees-dialog";
 import { Card } from "@/components/ui/card";
@@ -216,7 +217,7 @@ export function Kpis() {
   const [includePj, setIncludePj] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const supportsPj = activeSection === "demograficos" || activeSection === "salariais";
-  const canSeePjValues = role === "administrador";
+  const canSeePjValues = canReadFinancials(role);
   const showPj = includePj && supportsPj;
   const pjFinancial = activeSection === "salariais";
   const pjToday = todayInSaoPaulo();
@@ -263,7 +264,7 @@ export function Kpis() {
         { data: holidayRows, error: holidayError },
       ] = await Promise.all([
         db.from("time_periods").select("*").order("start_date", { ascending: false }),
-        db.from("employees").select("id,full_name,registration,department_id,birth_date,gender,pension_amount,hire_date,termination_date,status,work_schedule_id,company_id,departments(name)").order("full_name"),
+        db.from("employees").select("id,full_name,registration,department_id,birth_date,gender,hire_date,termination_date,status,work_schedule_id,company_id,departments(name)").order("full_name"),
         db.from("holidays").select("holiday_date").eq("is_demo", false),
       ]);
 
@@ -295,7 +296,7 @@ export function Kpis() {
           birthDate: e.birth_date ?? null,
           salary: null,
           gender: e.gender ?? null,
-          pensionAmount: Number(e.pension_amount ?? 0),
+          pensionAmount: 0,
           workScheduleId: e.work_schedule_id ?? null,
           companyId: e.company_id ?? null,
         };
@@ -315,22 +316,24 @@ export function Kpis() {
 
   useEffect(() => {
     let active = true;
-    if (role !== "administrador") {
-      setEmployees(current => current.map(employee => ({ ...employee, salary: null })));
+    if (!canReadFinancials(role)) {
+      setEmployees(current => current.map(employee => ({ ...employee, salary: null, pensionAmount: 0 })));
       return () => { active = false; };
     }
-    void fetchEmployeeCompensation().then(rows => {
+    void fetchEmployeeCompensation(undefined, true).then(rows => {
       if (!active) return;
       const salaries = compensationMap(rows);
+      const pensions = new Map(rows.map(row => [row.employee_id, row.pension_amount]));
       setEmployees(current => current.map(employee => ({
         ...employee,
         salary: salaries.get(employee.id) ?? null,
+        pensionAmount: pensions.get(employee.id) ?? 0,
       })));
     }).catch(() => {
-      if (active) setError("Não foi possível carregar os dados salariais com a permissão de administrador.");
+      if (active) setError("Não foi possível carregar os dados salariais para este perfil.");
     });
     return () => { active = false; };
-  }, [role]);
+  }, [role, employees.length]);
 
   // Mantém os dados demográficos sincronizados com o cadastro, inclusive quando
   // o gênero ou a data de desligamento forem editados enquanto a tela está aberta.
@@ -338,14 +341,15 @@ export function Kpis() {
     const db = supabase as any;
     const reloadEmployeeDemographics = async () => {
       const { data, error } = await db.from("employees")
-        .select("id,full_name,registration,department_id,birth_date,gender,pension_amount,hire_date,termination_date,status,work_schedule_id,company_id,departments(name)")
+        .select("id,full_name,registration,department_id,birth_date,gender,hire_date,termination_date,status,work_schedule_id,company_id,departments(name)")
         .order("full_name");
       if (error || !data) return;
       const [{ data: departmentRows }, compensation] = await Promise.all([
         db.from("departments").select("id,name"),
-        role === "administrador" ? fetchEmployeeCompensation() : Promise.resolve([]),
+        canReadFinancials(role) ? fetchEmployeeCompensation(undefined, true) : Promise.resolve([]),
       ]);
       const salaries = compensationMap(compensation);
+      const pensions = new Map(compensation.map(row => [row.employee_id, row.pension_amount]));
       const departmentById = new Map((departmentRows ?? []).map((d: any) => [String(d.id), String(d.name ?? "")]));
       setEmployees(() => data.map((e: any) => ({
             id: String(e.id),
@@ -364,7 +368,7 @@ export function Kpis() {
             birthDate: e.birth_date ?? null,
             salary: salaries.get(String(e.id)) ?? null,
             gender: e.gender ?? null,
-            pensionAmount: Number(e.pension_amount ?? 0),
+            pensionAmount: pensions.get(String(e.id)) ?? 0,
             workScheduleId: e.work_schedule_id ?? null,
             companyId: e.company_id ?? null,
           })));
@@ -911,7 +915,7 @@ export function Kpis() {
     return `Sexo · ${gender === "outro" ? "Outro" : gender === "nao-informado" ? "Não informado" : genderSeries(person)}`;
   };
   const departmentDetail = (person: { department: string }) => `Setor · ${person.department || "Sem setor"}`;
-  const salaryDetail = (person: { id: string; salary: number }) => role === "administrador"
+  const salaryDetail = (person: { id: string; salary: number }) => canReadFinancials(role)
     ? `${person.id.startsWith("pj:") ? "Valor mensal do contrato" : "Salário"} · ${kpiMoney(person.salary)}` : "";
   const showMovement = (title: string, people: Employee[], type: "admission" | "termination", withSex = false) =>
     showDetails(title, people, person => {
@@ -1158,7 +1162,7 @@ export function Kpis() {
 
         {showPj && (
           <p role="status" className="mt-4 text-sm text-muted-foreground">
-            {pjFinancial && role && !canSeePjValues ? "Os valores dos contratos PJ estão disponíveis para administradores."
+            {pjFinancial && role && !canSeePjValues ? "Os valores dos contratos PJ estão disponíveis para perfis com acesso financeiro."
               : !pjData ? "Carregando dados dos prestadores PJ…"
               : pjData.notice || (!selectedPj.length ? "Nenhum prestador PJ corresponde aos filtros aplicados."
               : pjFinancial && selectedPj.some(person => person.salary === null)

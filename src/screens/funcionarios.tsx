@@ -1,3 +1,4 @@
+import { canReadFinancials } from "@/lib/access-roles";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Plus, UserRound, BriefcaseBusiness, WalletCards, Pencil, Trash2, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -5,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { parseMonthlyContractAmount, pjContractAmounts } from "@/lib/pj-kpis";
 import { fetchAllRows } from "@/lib/api/paginated-rows";
-import { compensationMap, fetchEmployeeCompensation } from "@/lib/api/employee-compensation";
+import { fetchEmployeeCompensation } from "@/lib/api/employee-compensation";
 import { useAccountIdentity } from "@/hooks/use-account-identity";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -35,7 +36,7 @@ export function Employees() {
   const { role } = useAccountIdentity();
   const [view,setView]=useState<"clt"|"pj">("clt");
   const [pjPeople,setPjPeople]=useState<PjPerson[]>([]);
-  const canSeePjAmounts = role === "administrador";
+  const canSeePjAmounts = canReadFinancials(role);
   const [pjContracts, setPjContracts] = useState<{
     people: PjPerson[];
     amounts: Map<string, number>;
@@ -260,11 +261,22 @@ export function Employees() {
     setLoading(true);
     const { data, error } = await (supabase as any)
       .from("employees")
-      .select("id,full_name,birth_date,gender,pension_amount,status,hire_date,termination_date,department_id,position_id,work_schedule_id,company_id,companies(name),departments(name),positions(name),work_schedules(name)")
+      .select("id,full_name,birth_date,gender,status,hire_date,termination_date,department_id,position_id,work_schedule_id,company_id,companies(name),departments(name),positions(name),work_schedules(name)")
       .order("full_name");
-    if (error) setError(error.message);
-    else setEmployees(data ?? []);
-    setLoading(false);
+    try {
+      if (error) throw new Error(error.message);
+      const financial = canReadFinancials(role) ? await fetchEmployeeCompensation(undefined, true) : [];
+      const byId = new Map(financial.map(row => [row.employee_id, row]));
+      setEmployees((data ?? []).map((row: { id: string }) => ({
+        ...row, salary: byId.get(row.id)?.salary ?? null,
+        pension_amount: byId.get(row.id)?.pension_amount ?? 0,
+      })));
+    } catch (err) {
+      if (!error) setEmployees(data ?? []);
+      setError(err instanceof Error ? err.message : "Não foi possível carregar os funcionários.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function loadFormOptions() {
@@ -284,26 +296,8 @@ export function Employees() {
     setCompanies(company.data ?? []);
   }
 
-  useEffect(() => {
-    void loadEmployees();
-    void loadFormOptions();
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    if (role !== "administrador") {
-      setEmployees(current => current.map(employee => ({ ...employee, salary: null })));
-      return () => { active = false; };
-    }
-    void fetchEmployeeCompensation().then(rows => {
-      if (!active) return;
-      const salaries = compensationMap(rows);
-      setEmployees(current => current.map(employee => ({ ...employee, salary: salaries.get(employee.id) ?? null })));
-    }).catch(() => {
-      if (active) setError("Não foi possível carregar os salários com a permissão de administrador.");
-    });
-    return () => { active = false; };
-  }, [role]);
+  useEffect(() => { void loadFormOptions(); }, []);
+  useEffect(() => { if (role) void loadEmployees(); }, [role]);
 
   function openNew() {
     setError("");
@@ -574,11 +568,11 @@ export function Employees() {
           <div className="max-h-[calc(100vh-250px)] overflow-auto">
             <table className="w-full text-left text-sm">
               <thead className="sticky top-0 z-10 bg-muted/95 text-xs text-muted-foreground backdrop-blur"><tr>
-                <th className="px-5 py-3">Funcionário</th><th className="px-5 py-3">Empresa</th><th className="px-5 py-3">Cargo</th><th className="px-5 py-3">Departamento</th><th className="px-5 py-3">Admissão</th><th className="px-5 py-3">Desligamento</th><th className="px-5 py-3">Status</th><th className="px-5 py-3 text-right">Ações</th>
+                <th className="px-5 py-3">Funcionário</th><th className="px-5 py-3">Empresa</th><th className="px-5 py-3">Cargo</th><th className="px-5 py-3">Departamento</th><th className="px-5 py-3">Admissão</th><th className="px-5 py-3">Desligamento</th>{canReadFinancials(role) && <th className="px-5 py-3">Salário-base</th>}<th className="px-5 py-3">Status</th><th className="px-5 py-3 text-right">Ações</th>
               </tr></thead>
               <tbody className="divide-y">
-                {loading ? <tr><td colSpan={8} className="px-5 py-8 text-center text-muted-foreground">Carregando...</td></tr> :
-                filtered.length === 0 ? <tr><td colSpan={8} className="px-5 py-8 text-center text-muted-foreground">Nenhum funcionário encontrado.</td></tr> :
+                {loading ? <tr><td colSpan={canReadFinancials(role) ? 9 : 8} className="px-5 py-8 text-center text-muted-foreground">Carregando...</td></tr> :
+                filtered.length === 0 ? <tr><td colSpan={canReadFinancials(role) ? 9 : 8} className="px-5 py-8 text-center text-muted-foreground">Nenhum funcionário encontrado.</td></tr> :
                 filtered.map((e) => <tr key={e.id} className="transition-colors hover:bg-muted/25">
                   <td className="px-5 py-4 font-medium">{e.full_name}</td>
                   <td className="px-5 py-4 text-muted-foreground">{e.companies?.name ?? "—"}</td>
@@ -586,6 +580,7 @@ export function Employees() {
                   <td className="px-5 py-4 text-muted-foreground">{e.departments?.name ?? "—"}</td>
                   <td className="px-5 py-4">{e.hire_date ? new Date(e.hire_date + "T00:00:00").toLocaleDateString("pt-BR") : "—"}</td>
                   <td className="px-5 py-4">{e.termination_date ? new Date(e.termination_date + "T00:00:00").toLocaleDateString("pt-BR") : "—"}</td>
+                  {canReadFinancials(role) && <td className="whitespace-nowrap px-5 py-4">{e.salary == null ? "—" : contractCurrency.format(Number(e.salary))}</td>}
                   <td className="px-5 py-4"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${e.status === "ativo" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{e.status === "ativo" ? "Ativo" : "Inativo"}</span></td>
                   <td className="px-5 py-4"><div className="flex justify-end gap-2">
                     <button type="button" onClick={()=>{sessionStorage.setItem("dp-career-employee",e.id);window.dispatchEvent(new CustomEvent("dp-success:navigate",{detail:"diario-ocorrencias"}));}} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted">Histórico</button>

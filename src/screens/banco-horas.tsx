@@ -52,8 +52,8 @@ export function BankHours() {
     try {
       const [balanceRows, adjustmentRows, paymentRows] = await Promise.all([
         balancesByEmployee(employeeId),
-        supabase.from("bank_hours").select("id,entry_date,minutes,adjustment_direction,justification,period_id").eq("employee_id", employeeId).eq("kind", "ajuste").order("entry_date", { ascending: false }),
-        supabase.from("bank_hours").select("id,entry_date,minutes,justification,period_id").eq("employee_id", employeeId).eq("kind", "pagamento_he").order("entry_date", { ascending: false }),
+        (supabase as any).from("bank_hours_read").select("id,entry_date,minutes,adjustment_direction,justification,period_id").eq("employee_id", employeeId).eq("kind", "ajuste").order("entry_date", { ascending: false }),
+        (supabase as any).from("bank_hours_read").select("id,entry_date,minutes,justification,period_id").eq("employee_id", employeeId).eq("kind", "pagamento_he").order("entry_date", { ascending: false }),
       ]);
       if (adjustmentRows.error) throw new Error(adjustmentRows.error.message);
       if (paymentRows.error) throw new Error(paymentRows.error.message);

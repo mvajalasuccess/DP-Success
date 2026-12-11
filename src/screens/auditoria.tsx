@@ -1,3 +1,4 @@
+import { accessRoleLabel, canReadFinancials } from "@/lib/access-roles";
 import { useEffect, useState } from "react";
 import { History, RefreshCw, Download, Printer } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -11,6 +12,7 @@ type Audit = {id:number;occurred_at:string;transaction_id:string;actor_id:string
 const labels:Record<string,string>={INSERT:"Inclusão",UPDATE:"Edição",DELETE:"Exclusão",LOGIN:"Login",EXPORT:"Exportação",ACCESS_DENIED:"Acesso bloqueado"};
 const modules:Record<string,string>={employees:"Funcionários",profiles:"Usuários e permissões",user_roles:"Usuários e permissões",user_invites:"Convites",vacation_periods:"Férias",planning_events:"Planejamento Mensal",employee_life_events:"Diário de Ocorrências",employee_document_records:"Documentos e vencimentos",medical_certificates:"Declarações e atestados",point_closing_overrides:"Fechamento de ponto",time_periods:"Competências",bank_hours:"Banco de horas",overtime_records:"Horas extras",historical_import_batches:"Importações",pj_people:"Prestadores PJ",pj_contract_amounts:"Contratos PJ",pj_recesses:"Recessos PJ",tasks:"Tarefas",occurrences:"Faltas e folgas",holidays:"Feriados",time_records:"Ponto",manual_time_cards:"Ponto Avulso"};
 const fields:Record<string,string>={salary:"Salário",full_name:"Nome completo",status:"Situação",hire_date:"Admissão",termination_date:"Desligamento",start_date:"Data inicial",end_date:"Data final",due_date:"Vencimento",allowed_screens:"Telas autorizadas",guest_tier:"Perfil convidado",role:"Perfil",active:"Ativo",position_id:"Cargo (ID)",department_id:"Departamento (ID)"};
+const auditRoleLabel = (role: string) => role === "sistema" ? "Sistema" : accessRoleLabel(role);
 const label=(v:string)=>modules[v]??v.replaceAll("_"," ");
 const date=(v:string)=>new Date(v).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo"});
 const display=(v:unknown)=>v===undefined?"—":v===null?"Não informado":typeof v==="object"?JSON.stringify(v,null,2):String(v);
@@ -36,7 +38,7 @@ export function Auditoria(){
  const [page,setPage]=useState(0);
  useEffect(()=>{
    let live=true;
-   if(role!=="administrador"){setRows([]);return;}
+   if(!canReadFinancials(role)){setRows([]);return;}
    setLoading(true);setError("");
    if(!start||!end||end<start){setError("Informe um período válido.");setRows([]);setLoading(false);return;}
    const next=new Date(end+"T12:00:00Z");next.setUTCDate(next.getUTCDate()+1);
@@ -52,7 +54,7 @@ export function Auditoria(){
  const exportExcel=async()=>{
    try{
     const XLSX=await import("xlsx");
-    const data=filtered.map(r=>({"Data":date(r.occurred_at),"Responsável":r.actor_name,"Perfil":r.actor_role,"Origem":r.source,"Ação":labels[r.action]??r.action,"Módulo":label(r.entity),"Registro":r.record_id,"Empresa":r.company_id,"Funcionário":r.employee_id,"Transação":r.transaction_id,"Antes":display(r.before_data),"Depois":display(r.after_data)}));
+    const data=filtered.map(r=>({"Data":date(r.occurred_at),"Responsável":r.actor_name,"Perfil":auditRoleLabel(r.actor_role),"Origem":r.source,"Ação":labels[r.action]??r.action,"Módulo":label(r.entity),"Registro":r.record_id,"Empresa":r.company_id,"Funcionário":r.employee_id,"Transação":r.transaction_id,"Antes":display(r.before_data),"Depois":display(r.after_data)}));
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(data),"Auditoria");XLSX.writeFile(wb,"auditoria-"+start+"-"+end+".xlsx");
     await (supabase as any).rpc("log_system_activity",{_action:"EXPORT",_entity:"auditoria_excel"});
    }catch(e){setError(e instanceof Error?e.message:"Falha na exportação.");}
@@ -63,7 +65,7 @@ export function Auditoria(){
    for(const r of filtered){const p=doc.createElement("p");p.textContent=date(r.occurred_at)+" | "+r.actor_name+" | "+(labels[r.action]??r.action)+" | "+label(r.entity)+" | "+(r.record_id??"");doc.body.append(p);}
    w.print();void (supabase as any).rpc("log_system_activity",{_action:"EXPORT",_entity:"auditoria_pdf"});
  };
- if(role!=="administrador")return <p className="p-6 text-muted-foreground">Auditoria restrita a administradores.</p>;
+ if(!canReadFinancials(role))return <p className="p-6 text-muted-foreground">Auditoria restrita a Administradores e Sócios.</p>;
  return <ScreenShell section="Administração" title="Auditoria do Sistema" name="Auditoria do Sistema" subtitle="Histórico de movimentações, responsáveis e alterações." error={error} actions={<button className={btnOutline} onClick={()=>setRevision(v=>v+1)}><RefreshCw className="h-4 w-4"/>Atualizar</button>}>
  <div className="grid gap-3 sm:grid-cols-4">{[["Movimentações",filtered.length],["Inclusões",filtered.filter(r=>r.action==="INSERT").length],["Edições",filtered.filter(r=>r.action==="UPDATE").length],["Exclusões",filtered.filter(r=>r.action==="DELETE").length]].map(([name,count])=><Card key={name} className="p-4"><p className="text-sm text-muted-foreground">{name}</p><p className="mt-2 text-2xl font-semibold">{loading?"—":count}</p></Card>)}</div>
  <Card className="mt-5 space-y-4 p-4">
@@ -73,7 +75,7 @@ export function Auditoria(){
  <label className="grid gap-1 text-xs">Movimentação<select className={inputCls} value={action} onChange={e=>{setAction(e.target.value);reset();}}><option value="">Todas</option>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
  <label className="grid gap-1 text-xs">Módulo<select className={inputCls} value={entity} onChange={e=>{setEntity(e.target.value);reset();}}><option value="">Todos</option>{distinct("entity").map(k=><option key={k} value={k}>{label(k)}</option>)}</select></label>
  <label className="grid gap-1 text-xs">Responsável<select className={inputCls} value={actor} onChange={e=>{setActor(e.target.value);reset();}}><option value="">Todos</option>{Array.from(new Map(rows.map(r=>[r.actor_id??"system",r.actor_name]))).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
- {([{title:"Perfil",key:"actor_role",value:profile,set:setProfile},{title:"Empresa (ID)",key:"company_id",value:company,set:setCompany},{title:"Funcionário (ID)",key:"employee_id",value:employee,set:setEmployee}] as const).map(f=><label key={f.key} className="grid gap-1 text-xs">{f.title}<select className={inputCls} value={f.value} onChange={e=>{f.set(e.target.value);reset();}}><option value="">Todos</option>{distinct(f.key).map(k=><option key={k} value={k}>{k}</option>)}</select></label>)}
+ {([{title:"Perfil",key:"actor_role",value:profile,set:setProfile},{title:"Empresa (ID)",key:"company_id",value:company,set:setCompany},{title:"Funcionário (ID)",key:"employee_id",value:employee,set:setEmployee}] as const).map(f=><label key={f.key} className="grid gap-1 text-xs">{f.title}<select className={inputCls} value={f.value} onChange={e=>{f.set(e.target.value);reset();}}><option value="">Todos</option>{distinct(f.key).map(k=><option key={k} value={k}>{f.key === "actor_role" ? auditRoleLabel(k) : k}</option>)}</select></label>)}
  <label className="grid gap-1 text-xs sm:col-span-2">Pesquisar<input className={inputCls} value={search} onChange={e=>{setSearch(e.target.value);reset();}} placeholder="Nome, registro ou alteração"/></label>
  </div><div className="flex flex-wrap items-center gap-3"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={grouped} onChange={e=>{setGrouped(e.target.checked);reset();}}/>Agrupar por transação</label><button className={btnOutline} disabled={loading||!filtered.length} onClick={()=>void exportExcel()}><Download className="h-4 w-4"/>Excel</button><button className={btnOutline} disabled={loading||!filtered.length} onClick={print}><Printer className="h-4 w-4"/>Imprimir / PDF</button></div>
  </Card>
@@ -83,7 +85,7 @@ export function Auditoria(){
  {(items.length===1||expanded.includes(key))&&items.map(r=><button key={r.id} onClick={()=>setDetail(r)} className="flex w-full items-center gap-3 p-4 text-left hover:bg-muted/30"><History className="h-4 w-4 shrink-0 text-muted-foreground"/><div className="min-w-0 flex-1"><p className="font-medium text-sm">{labels[r.action]??r.action} · {label(r.entity)}</p><p className="text-xs text-muted-foreground">{r.actor_name} · {date(r.occurred_at)} · {r.source}</p></div><span className="text-xs text-primary">Detalhes</span></button>)}</div>)}
  <div className="flex items-center justify-between p-4 text-xs"><button className={btnOutline} disabled={page===0} onClick={()=>setPage(p=>p-1)}>Anterior</button><span>Página {page+1} de {Math.max(1,Math.ceil(groups.length/50))}</span><button className={btnOutline} disabled={(page+1)*50>=groups.length} onClick={()=>setPage(p=>p+1)}>Próxima</button></div></Card>
  {detail&&<Modal title="Detalhes da movimentação" onClose={()=>setDetail(null)} footer={<button className={btnOutline} onClick={()=>setDetail(null)}>Fechar</button>}>
- <div className="space-y-2 text-sm"><p>{date(detail.occurred_at)} · {detail.actor_name} · {detail.actor_role}</p><p>{labels[detail.action]??detail.action} · {label(detail.entity)} · {detail.source}</p><p className="break-all text-xs text-muted-foreground">Registro: {detail.record_id??"—"} · Transação: {detail.transaction_id}</p></div>
+ <div className="space-y-2 text-sm"><p>{date(detail.occurred_at)} · {detail.actor_name} · {auditRoleLabel(detail.actor_role)}</p><p>{labels[detail.action]??detail.action} · {label(detail.entity)} · {detail.source}</p><p className="break-all text-xs text-muted-foreground">Registro: {detail.record_id??"—"} · Transação: {detail.transaction_id}</p></div>
  <div className="mt-4 space-y-3">{Array.from(new Set([...Object.keys(detail.before_data??{}),...Object.keys(detail.after_data??{})])).filter(k=>JSON.stringify(detail.before_data?.[k])!==JSON.stringify(detail.after_data?.[k])).map(k=><div key={k} className="rounded-lg border p-3"><p className="mb-2 text-sm font-semibold">{fields[k]??k.replaceAll("_"," ")}</p><div className="grid gap-3 sm:grid-cols-2"><div><p className="text-xs text-destructive">Antes</p><pre className="whitespace-pre-wrap break-all text-xs">{display(detail.before_data?.[k])}</pre></div><div><p className="text-xs text-primary">Depois</p><pre className="whitespace-pre-wrap break-all text-xs">{display(detail.after_data?.[k])}</pre></div></div></div>)}</div>
  </Modal>}
  </ScreenShell>;
